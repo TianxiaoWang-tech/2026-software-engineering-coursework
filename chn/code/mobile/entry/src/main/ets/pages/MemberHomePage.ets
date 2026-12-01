@@ -1,0 +1,467 @@
+/**
+ * 普通用户 Shell：设备 / 自动化 / 我的。
+ * 与管理员共用同一条中心网关，但只展示管理员授权的设备、控制项、场景和自动化。
+ */
+
+import { router } from '@kit.ArkUI';
+import { promptAction } from '@kit.ArkUI';
+import { gateway } from '../net/GatewayClient';
+import {
+  Area,
+  AutomationRecord,
+  DeviceListResult,
+  DeviceRecord,
+  SceneRecord,
+  SceneRunParams,
+  StateMap,
+  AutomationIdParams,
+} from '../model/Types';
+
+const BG: string = '#F3F5F9';
+const CARD: string = '#FFFFFF';
+const ACCENT: string = '#4C7DF0';
+
+interface MemberCenterCard {
+  title: string;
+  desc: string;
+  page: string;
+  color: string;
+}
+
+@Entry
+@Component
+struct MemberHomePage {
+  @State activeTab: string = 'devices';
+  @State areas: Area[] = [];
+  @State devices: DeviceRecord[] = [];
+  @State states: Record<string, StateMap> = {};
+  @State online: number = 0;
+  @State automations: AutomationRecord[] = [];
+  @State scenes: SceneRecord[] = [];
+  @State oldPassword: string = '';
+  @State newPassword: string = '';
+  @State showPassword: boolean = false;
+  private centers: MemberCenterCard[] = [
+    { title: '照明中心', desc: '开关 · 调光 · 色温', page: 'pages/LightingPage', color: '#FFB74D' },
+    { title: '温湿度 / 空调', desc: '温度 · 湿度 · 空调', page: 'pages/ClimatePage', color: '#4FC3F7' },
+    { title: '智能门禁', desc: '远程开门 · 开锁记录', page: 'pages/AccessPage', color: '#81C784' },
+    { title: '场景', desc: '回家 · 离家 · 睡眠', page: 'pages/ScenesPage', color: '#9575CD' },
+  ];
+
+  aboutToAppear(): void {
+    gateway.onEvent = () => this.refreshDevices();
+    this.refreshDevices();
+    this.refreshAutomation();
+  }
+
+  onPageShow(): void {
+    // 从照明/空调/门禁等 push 页面返回时刷新，避免显示旧状态。
+    this.refreshDevices();
+    this.refreshAutomation();
+  }
+
+  async refreshDevices(): Promise<void> {
+    try {
+      const data: DeviceListResult | undefined = await gateway.loadDevices();
+      if (!data) return;
+      this.areas = data.areas;
+      this.devices = data.devices;
+      this.states = data.states;
+      this.online = data.devices.filter((d: DeviceRecord): boolean => d.online).length;
+    } catch (e) {
+      // 断线保留旧数据
+    }
+  }
+
+  async refreshAutomation(): Promise<void> {
+    try {
+      this.automations = await gateway.listAutomations();
+      const res = await gateway.request<Record<string, SceneRecord[]>>('scene.list');
+      this.scenes = res.ok && res.data ? res.data['scenes'] : [];
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  private areaName(id?: string): string {
+    if (!id) return '未分配';
+    const area: Area | undefined = this.areas.find((a: Area): boolean => a.id === id);
+    return area ? area.name : id;
+  }
+
+  private summaryOf(d: DeviceRecord): string {
+    const s: StateMap | undefined = this.states[d.id];
+    if (!s) return '—';
+    if (d.category === 'light') return s.switch ? `已开 · ${s.brightness ?? 100}%` : '已关';
+    if (d.category === 'ac') return s.switch ? `${s.hvac_mode ?? ''} · ${s.target_temp ?? '--'}℃` : '已关';
+    if (d.category === 'sensor') return `${s.temperature ?? '--'}℃ / ${s.humidity ?? '--'}%`;
+    if (d.category === 'lock') return s.lock_state === 'unlocked' ? '已开锁' : '已上锁';
+    return '在线';
+  }
+
+  private hasControl(d: DeviceRecord): boolean {
+    return d.capabilities.some((c) => c.writable && c.allowed !== false);
+  }
+
+  private controlLabel(d: DeviceRecord): string {
+    if (d.category === 'sensor') return '仅查看';
+    return this.hasControl(d) ? '可控' : '权限不足';
+  }
+
+  private openDevice(d: DeviceRecord): void {
+    if (d.category === 'light') {
+      this.openPage('pages/LightingPage');
+    } else if (d.category === 'ac') {
+      this.openPage('pages/ClimatePage');
+    } else if (d.category === 'lock') {
+      this.openPage('pages/AccessPage');
+    } else {
+      promptAction.showToast({ message: '该设备仅支持查看状态' });
+    }
+  }
+
+  private triggerText(a: AutomationRecord): string {
+    const trig: Record<string, Object> = a.trigger as Record<string, Object>;
+    if (trig['kind'] === 'time') return `每天 ${trig['at']}`;
+    if (trig['kind'] === 'manual') return '手动执行';
+    return '状态触发';
+  }
+
+  private openPage(url: string): void {
+    router.pushUrl({ url: url });
+  }
+
+  async runScene(s: SceneRecord): Promise<void> {
+    if (!s.enabled) {
+      promptAction.showToast({ message: '该场景已被管理员停用' });
+      return;
+    }
+    if (s.allowedToRun === false) {
+      promptAction.showToast({ message: '权限不足：管理员未开放该场景' });
+      return;
+    }
+    const params: SceneRunParams = { sceneId: s.id };
+    const res = await gateway.request<Record<string, Object>>('scene.run', params);
+    if (res.ok) {
+      promptAction.showToast({ message: '场景已执行' });
+    } else if (res.code === 'FORBIDDEN') {
+      promptAction.showToast({ message: '权限不足：管理员未开放该场景' });
+    } else {
+      promptAction.showToast({ message: res.message ?? '执行失败' });
+    }
+  }
+
+  async runAutomation(a: AutomationRecord): Promise<void> {
+    if (!a.enabled) {
+      promptAction.showToast({ message: '该自动化已被管理员停用' });
+      return;
+    }
+    if (a.allowedToRun === false) {
+      promptAction.showToast({ message: '权限不足：管理员未开放该自动化' });
+      return;
+    }
+    const params: AutomationIdParams = { automationId: a.id };
+    const res = await gateway.request<Object>('automation.run', params);
+    if (res.ok) {
+      promptAction.showToast({ message: '自动化已执行' });
+    } else if (res.code === 'FORBIDDEN') {
+      promptAction.showToast({ message: '权限不足：管理员未开放该自动化' });
+    } else {
+      promptAction.showToast({ message: res.message ?? '执行失败' });
+    }
+  }
+
+  async changePassword(): Promise<void> {
+    if (this.newPassword.length < 6) {
+      promptAction.showToast({ message: '新口令至少 6 位' });
+      return;
+    }
+    const ok: boolean = await gateway.changePassword(this.oldPassword, this.newPassword);
+    if (ok) {
+      promptAction.showToast({ message: '密码已修改，请重新登录' });
+      await gateway.logout();
+      router.replaceUrl({ url: 'pages/LoginPage' });
+    } else {
+      promptAction.showToast({ message: '修改失败，请检查旧口令' });
+    }
+  }
+
+  async logout(): Promise<void> {
+    await gateway.logout();
+    router.replaceUrl({ url: 'pages/LoginPage' });
+  }
+
+  @Builder
+  centerCard(c: MemberCenterCard) {
+    Column({ space: 5 }) {
+      Text(c.title).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#FFFFFF')
+      Text(c.desc).fontSize(11).fontColor('#FFFFFFCC')
+    }
+    .alignItems(HorizontalAlign.Start)
+    .padding(13)
+    .width('100%')
+    .height('100%')
+    .borderRadius(14)
+    .backgroundColor(c.color)
+    .onClick(() => this.openPage(c.page))
+  }
+
+  @Builder
+  deviceRow(d: DeviceRecord) {
+    Row() {
+      Column({ space: 3 }) {
+        Text(d.name).fontSize(15).fontColor('#1F2937')
+        Text(`${this.areaName(d.areaId)} · ${d.online ? '在线' : '离线'}`)
+          .fontSize(11).fontColor(d.online ? '#1D9A6C' : '#B0B7C3')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Column({ space: 3 }) {
+        Text(this.summaryOf(d)).fontSize(12).fontColor('#5A6476').textAlign(TextAlign.End)
+        Text(this.controlLabel(d))
+          .fontSize(10)
+          .fontColor(this.controlLabel(d) === '权限不足' ? '#B42318'
+            : (this.controlLabel(d) === '可控' ? ACCENT : '#B0B7C3'))
+      }
+      .alignItems(HorizontalAlign.End)
+    }
+    .width('100%')
+    .padding(13)
+    .backgroundColor(CARD)
+    .borderRadius(12)
+    .margin({ bottom: 8 })
+    .onClick(() => this.openDevice(d))
+  }
+
+  @Builder
+  devicesContent() {
+    Column() {
+      Column({ space: 3 }) {
+        Row() {
+          Text('我的家').fontSize(24).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').layoutWeight(1)
+          Text('普通用户').fontSize(11).fontColor('#FFFFFF')
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .backgroundColor('#33FFFFFF')
+            .borderRadius(10)
+        }
+        .width('100%')
+        Text(`${this.devices.length} 台设备 · ${this.online} 台在线 · 管理员授权可见`)
+          .fontSize(11).fontColor('#D9E3FF').width('100%')
+      }
+      .padding({ left: 20, right: 20, top: 20, bottom: 18 })
+      .backgroundColor('#4C7DF0')
+      .borderRadius({ bottomLeft: 22, bottomRight: 22 })
+
+      Grid() {
+        ForEach(this.centers, (c: MemberCenterCard) => {
+          GridItem() {
+            this.centerCard(c)
+          }
+        }, (c: MemberCenterCard) => c.title)
+      }
+      .columnsTemplate('1fr 1fr')
+      .rowsTemplate('1fr 1fr')
+      .rowsGap(10)
+      .columnsGap(10)
+      .width('92%')
+      .height(168)
+      .margin({ top: 14 })
+
+      Text('设备').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
+        .width('92%').margin({ top: 14, bottom: 8 })
+
+      Scroll() {
+        Column() {
+          ForEach(this.devices, (d: DeviceRecord) => {
+            this.deviceRow(d)
+          }, (d: DeviceRecord) => d.id + ':' + d.online.toString() + ':' + (this.hasControl(d) ? '1' : '0'))
+          if (this.devices.length === 0) {
+            Text('管理员尚未开放设备').fontSize(13).fontColor('#8A94A6').margin({ top: 30 })
+          }
+        }
+        .width('92%')
+        .padding({ bottom: 16 })
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  automationContent() {
+    Scroll() {
+      Column({ space: 10 }) {
+        Row() {
+          Text('自动化与场景').fontSize(22).fontWeight(FontWeight.Bold).layoutWeight(1)
+          Button('刷新').fontSize(12).height(30).backgroundColor('#E8EEFC').fontColor(ACCENT)
+            .onClick(() => this.refreshAutomation())
+        }
+        .width('92%').margin({ top: 18, bottom: 6 })
+
+        Text('场景').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#5A6476').width('92%')
+        ForEach(this.scenes, (s: SceneRecord) => {
+          Row() {
+            Column({ space: 2 }) {
+              Text(s.name).fontSize(15).fontColor('#1F2937')
+              Text(`${(s.actions ?? []).length} 个动作 · ${s.enabled ? '已启用' : '已停用'}`)
+                .fontSize(11).fontColor('#8A94A6')
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Button(s.allowedToRun === false ? '权限不足' : (s.enabled ? '执行' : '已停用'))
+              .fontSize(12).height(32)
+              .backgroundColor(s.allowedToRun === false ? '#FEE4E2' : (s.enabled ? ACCENT : '#E5E7EB'))
+              .fontColor(s.allowedToRun === false ? '#B42318' : (s.enabled ? '#FFFFFF' : '#8A94A6'))
+              .onClick(() => this.runScene(s))
+          }
+          .width('92%').padding(13).backgroundColor(CARD).borderRadius(12)
+        }, (s: SceneRecord) => s.id)
+        if (this.scenes.length === 0) {
+          Text('暂无可见场景').fontSize(12).fontColor('#8A94A6').width('92%')
+        }
+
+        Text('自动化').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#5A6476').width('92%')
+          .margin({ top: 8 })
+        ForEach(this.automations, (a: AutomationRecord) => {
+          Row() {
+            Column({ space: 2 }) {
+              Text(a.name).fontSize(15).fontColor('#1F2937')
+              Text(`${this.triggerText(a)} · ${a.enabled ? '已启用' : '已停用'}`)
+                .fontSize(11).fontColor('#8A94A6')
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Button(a.allowedToRun === false ? '权限不足' : (a.enabled ? '立即执行' : '已停用'))
+              .fontSize(12).height(32)
+              .backgroundColor(a.allowedToRun === false ? '#FEE4E2' : (a.enabled ? ACCENT : '#E5E7EB'))
+              .fontColor(a.allowedToRun === false ? '#B42318' : (a.enabled ? '#FFFFFF' : '#8A94A6'))
+              .onClick(() => this.runAutomation(a))
+          }
+          .width('92%').padding(13).backgroundColor(CARD).borderRadius(12)
+        }, (a: AutomationRecord) => a.id)
+        if (this.automations.length === 0) {
+          Text('暂无可见自动化').fontSize(12).fontColor('#8A94A6').width('92%')
+        }
+
+        Text('普通用户只能查看和执行管理员开放的自动化；创建、删除请使用管理员账号。')
+          .fontSize(11).fontColor('#9AA3B2').width('92%').margin({ top: 10, bottom: 4 })
+        Text('标记“权限不足”的条目仍可点击，会提示具体原因，请联系管理员在“自动化”页开启。')
+          .fontSize(11).fontColor('#9AA3B2').width('92%').margin({ bottom: 20 })
+      }
+      .width('100%')
+    }
+    .width('100%').height('100%').scrollBar(BarState.Off)
+  }
+
+  @Builder
+  profileContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Row() {
+          Text('我的').fontSize(22).fontWeight(FontWeight.Bold).layoutWeight(1)
+        }
+        .width('92%').margin({ top: 18, bottom: 6 })
+
+        Column({ space: 4 }) {
+          Text(gateway.currentDisplayName.length > 0 ? gateway.currentDisplayName : gateway.currentUserName)
+            .fontSize(20).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text(`${gateway.currentUserName} · 普通用户`).fontSize(12).fontColor('#8A94A6')
+          Text('仅显示管理员授权的设备、控制项、场景和自动化').fontSize(11).fontColor('#9AA3B2')
+            .margin({ top: 6 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('92%').padding(16).backgroundColor(CARD).borderRadius(16)
+
+        Column({ space: 5 }) {
+          Text('权限说明').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
+          Text('设备：只能看到管理员开放给你的设备；控制项（开关、亮度、温度等）逐项授权。')
+            .fontSize(11).fontColor('#5A6476')
+          Text('自动化：管理员决定是否可见、是否允许普通用户手动执行。')
+            .fontSize(11).fontColor('#5A6476')
+          Text('如操作时提示“权限不足”，说明管理员尚未授予对应能力。')
+            .fontSize(11).fontColor('#B42318')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('92%').padding(16).backgroundColor(CARD).borderRadius(16)
+
+        Column({ space: 8 }) {
+          Row() {
+            Text('修改口令').fontSize(15).fontWeight(FontWeight.Medium).layoutWeight(1)
+            Button(this.showPassword ? '收起' : '展开').fontSize(12).height(30)
+              .backgroundColor('#E8EEFC').fontColor(ACCENT)
+              .onClick(() => (this.showPassword = !this.showPassword))
+          }
+          .width('100%')
+          if (this.showPassword) {
+            TextInput({ text: this.oldPassword, placeholder: '旧口令' })
+              .width('100%').type(InputType.Password)
+              .onChange((v: string) => (this.oldPassword = v))
+            TextInput({ text: this.newPassword, placeholder: '新口令（至少 6 位）' })
+              .width('100%').type(InputType.Password)
+              .onChange((v: string) => (this.newPassword = v))
+            Button('确认修改').width('100%').height(38).backgroundColor(ACCENT)
+              .onClick(() => this.changePassword())
+          }
+        }
+        .width('92%').padding(16).backgroundColor(CARD).borderRadius(16)
+
+        Button('退出登录').width('92%').height(44).backgroundColor('#FEE4E2').fontColor('#B42318')
+          .onClick(() => this.logout())
+      }
+      .width('100%')
+      .padding({ bottom: 24 })
+    }
+    .width('100%').height('100%').scrollBar(BarState.Off)
+  }
+
+  @Builder
+  bottomNav() {
+    Row() {
+      this.navButton('设备', 'devices')
+      this.navButton('自动化', 'automation')
+      this.navButton('我的', 'profile')
+    }
+    .width('100%')
+    .height(58)
+    .backgroundColor(CARD)
+    .borderRadius({ topLeft: 18, topRight: 18 })
+  }
+
+  @Builder
+  navButton(label: string, key: string) {
+    Text(label)
+      .fontSize(13)
+      .fontColor(this.activeTab === key ? ACCENT : '#8A94A6')
+      .fontWeight(this.activeTab === key ? FontWeight.Medium : FontWeight.Normal)
+      .layoutWeight(1)
+      .height('100%')
+      .textAlign(TextAlign.Center)
+      .onClick(() => {
+        this.activeTab = key;
+        if (key === 'devices') this.refreshDevices();
+        if (key === 'automation') this.refreshAutomation();
+      })
+  }
+
+  build() {
+    Column() {
+      Column() {
+        if (this.activeTab === 'devices') {
+          this.devicesContent()
+        } else if (this.activeTab === 'automation') {
+          this.automationContent()
+        } else {
+          this.profileContent()
+        }
+      }
+      .layoutWeight(1)
+      .width('100%')
+      this.bottomNav()
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(BG)
+  }
+}

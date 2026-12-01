@@ -1,0 +1,14 @@
+{
+  "src": [
+    "pages/LoginPage",
+    "pages/HomePage",
+    "pages/LightingPage",
+    "pages/ClimatePage",
+    "pages/AccessPage",
+    "pages/ScenesPage",
+    "pages/AdminHomePage",
+    "pages/MemberHomePage",
+    "pages/AddGatewayPage",
+    "pages/AdminDeviceDetailPage"
+  ]
+}

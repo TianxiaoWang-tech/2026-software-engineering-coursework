@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>模拟设备调试台</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #172033;
+      --panel-2: #1e2a42;
+      --text: #e5edf9;
+      --muted: #8fa0bb;
+      --accent: #4c7df0;
+      --ok: #1d9a6c;
+      --warn: #f0b429;
+      --bad: #d64545;
+      --line: #2a3852;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(1200px 600px at 10% -10%, #1b2b4a 0, var(--bg) 55%);
+      color: var(--text);
+      font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      min-height: 100vh;
+    }
+    header {
+      padding: 28px 24px 18px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: .02em; }
+    .sub { color: var(--muted); font-size: 13px; }
+    .pills { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    .pill {
+      border: 1px solid var(--line); background: rgba(255,255,255,.03);
+      color: var(--muted); padding: 4px 10px; border-radius: 999px; font-size: 12px;
+    }
+    .pill.online { color: #9ff0cc; border-color: #1d9a6c66; background: #1d9a6c1a; }
+    main { max-width: 1200px; margin: 0 auto; padding: 0 24px 40px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+    .card {
+      background: linear-gradient(180deg, var(--panel), var(--panel-2));
+      border: 1px solid var(--line); border-radius: 16px; padding: 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.18);
+    }
+    .card-head { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+    .name { font-size: 16px; font-weight: 650; }
+    .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: var(--ok); }
+    .dot.off { background: var(--bad); }
+    .section-title { margin: 14px 0 8px; color: var(--muted); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px dashed #ffffff0d; }
+    .row:last-child { border-bottom: 0; }
+    .label { color: var(--text); opacity: .86; }
+    .value { color: #bcd0f5; font-variant-numeric: tabular-nums; }
+    .value.readonly { color: var(--muted); }
+    .control { display: flex; align-items: center; gap: 8px; }
+    input[type="number"], select {
+      width: 84px; background: #0c1424; color: var(--text); border: 1px solid var(--line);
+      border-radius: 8px; padding: 5px 7px; font: inherit;
+    }
+    select { width: 104px; }
+    button {
+      background: var(--accent); color: white; border: 0; border-radius: 8px;
+      padding: 6px 10px; font: inherit; cursor: pointer;
+    }
+    button:hover { filter: brightness(1.08); }
+    button.ghost { background: #ffffff10; color: var(--text); border: 1px solid var(--line); }
+    button.bad { background: #d64545; }
+    input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+    .hint { color: var(--muted); font-size: 11px; margin-top: 4px; }
+    .toast {
+      position: fixed; right: 18px; bottom: 18px; max-width: 420px;
+      background: #0b1220; border: 1px solid var(--line); border-left: 3px solid var(--accent);
+      border-radius: 10px; padding: 10px 12px; color: var(--text); font-size: 12px;
+      box-shadow: 0 12px 30px rgba(0,0,0,.35); opacity: 0; transform: translateY(8px);
+      transition: opacity .2s, transform .2s; pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.err { border-left-color: var(--bad); }
+    .empty { color: var(--muted); padding: 24px; text-align: center; }
+    footer { color: var(--muted); font-size: 11px; text-align: center; padding: 18px; }
+    @media (max-width: 560px) {
+      header, main { padding-left: 14px; padding-right: 14px; }
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="title">模拟设备调试台</h1>
+    <div class="sub" id="subtitle">正在连接...</div>
+    <div class="pills" id="pills"></div>
+  </header>
+  <main>
+    <div id="grid" class="grid"></div>
+    <footer>数据来自模拟器 HTTP/SSE 接口 · 中心网关通过 LanDriver 接入</footer>
+  </main>
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const state = { manifest: null, snapshot: null, devices: new Map() };
+    const $ = (id) => document.getElementById(id);
+
+    function toast(message, isError = false) {
+      const el = $('toast');
+      el.textContent = message;
+      el.className = 'toast show' + (isError ? ' err' : '');
+      clearTimeout(toast.timer);
+      toast.timer = setTimeout(() => { el.className = 'toast'; }, 2600);
+    }
+
+    function esc(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    function formatValue(descriptor, value) {
+      if (value === undefined || value === null) return '—';
+      if (descriptor.valueType === 'boolean') return value ? '是' : '否';
+      if (descriptor.valueType === 'number') {
+        const n = Number(value);
+        const text = Number.isInteger(n) ? String(n) : n.toFixed(1);
+        return descriptor.unit ? text + ' ' + descriptor.unit : text;
+      }
+      return String(value) + (descriptor.unit ? ' ' + descriptor.unit : '');
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        headers: { 'content-type': 'application/json' },
+        ...options,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      return data;
+    }
+
+    function render() {
+      const manifest = state.manifest;
+      if (!manifest) return;
+      $('title').textContent = manifest.name || '模拟设备调试台';
+      const onlineCount = [...state.devices.values()].filter((d) => d.online !== false).length;
+      $('subtitle').textContent = `${manifest.kind === 'gateway' ? '网关' : '设备'} ${manifest.id} · ${manifest.devices.length} 台设备 · ${onlineCount} 台在线`;
+      $('pills').innerHTML = [
+        `<span class="pill online">HTTP/SSE 在线</span>`,
+        `<span class="pill">协议 v${manifest.protocolVersion}</span>`,
+        `<span class="pill">${manifest.vendor || 'sim'}</span>`,
+      ].join('');
+
+      const grid = $('grid');
+      grid.innerHTML = manifest.devices.map((device) => {
+        const runtime = state.devices.get(device.id) || {};
+        const values = runtime.state || {};
+        const online = runtime.online !== false;
+        const info = device.capabilities.filter((c) => c.role === 'info' || !c.writable);
+        const controls = device.capabilities.filter((c) => c.writable && c.role !== 'setting');
+        const settings = device.capabilities.filter((c) => c.writable && c.role === 'setting');
+        return `
+          <section class="card" data-device="${esc(device.id)}">
+            <div class="card-head">
+              <div>
+                <div class="name">${esc(device.name)}</div>
+                <div class="meta">${esc(device.area || '未分配')} · ${esc(device.brand || '')} ${esc(device.model || '')}</div>
+              </div>
+              <div class="meta"><span class="dot ${online ? '' : 'off'}"></span>${online ? '在线' : '离线'}</div>
+            </div>
+            ${info.length ? `<div class="section-title">信息</div>${info.map((c) => `
+              <div class="row">
+                <span class="label">${esc(c.label || c.kind)}</span>
+                <span class="value readonly">${esc(formatValue(c, values[c.kind]))}</span>
+              </div>`).join('')}` : ''}
+            ${controls.length ? `<div class="section-title">控制</div>${controls.map((c) => controlRow(device.id, c, values[c.kind])).join('')}` : ''}
+            ${settings.length ? `<div class="section-title">设备设置</div>${settings.map((c) => controlRow(device.id, c, values[c.kind])).join('')}` : ''}
+            <div class="control" style="margin-top:12px;justify-content:flex-end">
+              <button class="ghost" onclick="toggleOnline('${esc(device.id)}', ${online})">${online ? '模拟掉线' : '模拟上线'}</button>
+            </div>
+          </section>`;
+      }).join('') || '<div class="empty">暂无设备</div>';
+    }
+
+    function controlRow(deviceId, descriptor, value) {
+      const id = `c-${deviceId}-${descriptor.kind}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+      if (descriptor.valueType === 'boolean') {
+        return `<div class="row">
+          <span class="label">${esc(descriptor.label || descriptor.kind)}</span>
+          <input id="${id}" type="checkbox" ${value ? 'checked' : ''} onchange="apply('${esc(deviceId)}','${esc(descriptor.kind)}', this.checked)" />
+        </div>`;
+      }
+      if (descriptor.valueType === 'enum') {
+        return `<div class="row">
+          <span class="label">${esc(descriptor.label || descriptor.kind)}</span>
+          <span class="control">
+            <select id="${id}">${(descriptor.enumValues || []).map((v) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+            <button onclick="apply('${esc(deviceId)}','${esc(descriptor.kind)}', document.getElementById('${id}').value)">应用</button>
+          </span>
+        </div>`;
+      }
+      return `<div class="row">
+        <span class="label">${esc(descriptor.label || descriptor.kind)}</span>
+        <span class="control">
+          <input id="${id}" type="number" value="${esc(value ?? descriptor.min ?? 0)}" min="${esc(descriptor.min ?? '')}" max="${esc(descriptor.max ?? '')}" step="${esc(descriptor.step ?? 1)}" />
+          <button onclick="apply('${esc(deviceId)}','${esc(descriptor.kind)}', Number(document.getElementById('${id}').value))">应用</button>
+        </span>
+      </div>`;
+    }
+
+    async function apply(deviceId, capability, value) {
+      try {
+        const result = await api('/api/control', {
+          method: 'POST',
+          body: JSON.stringify({ deviceId, capability, value }),
+        });
+        state.devices.set(deviceId, { ...(state.devices.get(deviceId) || {}), online: true, state: result.state });
+        render();
+        toast(`已设置 ${capability}=${JSON.stringify(result.value)}`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    }
+
+    async function toggleOnline(deviceId, online) {
+      try {
+        await api('/api/availability', { method: 'POST', body: JSON.stringify({ deviceId, online: !online }) });
+        toast(`${deviceId} -> ${online ? '离线' : '在线'}`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    }
+
+    async function load() {
+      try {
+        const [manifest, snapshot] = await Promise.all([api('/api/manifest'), api('/api/state')]);
+        state.manifest = manifest;
+        state.snapshot = snapshot;
+        state.devices = new Map(Object.entries(snapshot.devices || {}));
+        render();
+      } catch (err) {
+        $('subtitle').textContent = '连接失败：' + err.message;
+        toast(err.message, true);
+      }
+    }
+
+    function connectEvents() {
+      const es = new EventSource('/api/events');
+      es.addEventListener('snapshot', (event) => {
+        const snapshot = JSON.parse(event.data);
+        state.devices = new Map(Object.entries(snapshot.devices || {}));
+        render();
+      });
+      es.addEventListener('state', (event) => {
+        const data = JSON.parse(event.data);
+        const prev = state.devices.get(data.deviceId) || {};
+        state.devices.set(data.deviceId, { ...prev, online: true, state: data.state });
+        render();
+      });
+      es.addEventListener('availability', (event) => {
+        const data = JSON.parse(event.data);
+        const prev = state.devices.get(data.deviceId) || {};
+        state.devices.set(data.deviceId, { ...prev, online: data.online });
+        render();
+      });
+      es.onerror = () => {
+        $('pills').innerHTML = '<span class="pill" style="color:#ffb4b4;border-color:#d6454566">SSE 重连中</span>';
+      };
+    }
+
+    load().then(connectEvents);
+    setInterval(load, 30_000);
+  </script>
+</body>
+</html>
