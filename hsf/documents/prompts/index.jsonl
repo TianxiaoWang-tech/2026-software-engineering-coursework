@@ -1,0 +1,1 @@
+{"id":"C-20261201-01","owner":"C","date":"2026-12-01","req":["FR-2.1","FR-4.1","FR-6.3","FR-6.6","FR-7.3"],"module":"hsf/codes/app/SmartHome","model":"Codex (GPT-6)","status":"adopted","files":["hsf/codes/app/SmartHome/","hsf/documents/device-model-protocol.md"],"prompt":"C/20261201-01-mobile-gateway.md"}
