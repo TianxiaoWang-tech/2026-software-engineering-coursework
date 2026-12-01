@@ -2,9 +2,6 @@
  * mobile/entry/src/main/ets/net/GatewayClient.ets
  * 双端通信客户端：WebSocket + X25519 协商 + 信封加密。
  * 协议与 gateway/services/ws-client.mjs 完全对称。
- *
- * ⚠️ 未在本机编译验证（缺 OpenHarmony SDK）；上真机需确认 webSocket 的
- *    send/on('message') 回调字段名（当前按 API 12 的 webSocket.MessageEvent 编写）。
  */
 
 import { webSocket } from '@kit.NetworkKit';
@@ -64,6 +61,14 @@ interface PushEvent {
   data: Object;
 }
 
+interface LoginConnection {
+  url: string;
+  name: string;
+  password: string;
+}
+
+type GatewayEventListener = (event: string, data: Object) => void;
+
 export class GatewayClient {
   private ws: webSocket.WebSocket | null = null;
   private key: Uint8Array | null = null;
@@ -75,9 +80,25 @@ export class GatewayClient {
   private pending: Map<string, Pending> = new Map();
   private readyResolve: (() => void) | null = null;
   private readyReject: ((err: Error) => void) | null = null;
+  private handshakeTimer: number = -1;
+  private retryTimer: number = -1;
+  private retryDelay: number = 1000;
+  private connection: LoginConnection | null = null;
+  private sendTail: Promise<void> = Promise.resolve();
+  private eventListeners: Set<GatewayEventListener> = new Set();
 
   /** 状态变化/告警推送回调（HomePage 订阅后实时刷新） */
-  public onEvent: ((event: string, data: Object) => void) | null = null;
+  public onEvent: GatewayEventListener | null = null;
+
+  subscribe(listener: GatewayEventListener): () => void {
+    this.eventListeners.add(listener);
+    return () => { this.eventListeners.delete(listener); };
+  }
+
+  private dispatchEvent(event: string, data: Object): void {
+    this.onEvent?.(event, data);
+    this.eventListeners.forEach((listener: GatewayEventListener) => listener(event, data));
+  }
 
   get isReady(): boolean {
     return this.key !== null;
@@ -105,54 +126,124 @@ export class GatewayClient {
 
   /** 连接并完成密钥协商；成功后所有报文均为密文 */
   connect(url: string): Promise<void> {
+    if (this.ws) this.drop(this.ws, new Error('已切换网关连接'), false);
     return new Promise<void>((resolve, reject) => {
       this.readyResolve = resolve;
       this.readyReject = reject;
 
       const ws = webSocket.createWebSocket();
       this.ws = ws;
+      this.handshakeTimer = setTimeout(() => this.drop(ws, new Error('网关握手超时')), 8000);
 
       ws.on('open', async () => {
         try {
           const kp = await generateX25519();
+          if (this.ws !== ws) return;
           this.privateKey = kp.sk;
-          this.publicKey = kp.pubRaw;
-          ws.send(JSON.stringify({ type: 'hello', pubKey: bytesToBase64(kp.pubRaw) }));
-          console.info('[GW] hello 已发送 pubKey=' + bytesToBase64(kp.pubRaw));
+          if (!await ws.send(JSON.stringify({ type: 'hello', pubKey: bytesToBase64(kp.pubRaw) }))) {
+            this.drop(ws, new Error('网关握手发送失败'));
+          }
         } catch (e) {
-          console.error('[GW] 密钥生成失败: ' + (e as Error).message);
-          reject(new Error(`密钥生成失败: ${(e as Error).message}`));
+          this.drop(ws, new Error(`网关握手失败：${(e as Error).message}`));
         }
       });
 
       // [已按 API 26 d.ts 核对] on('message', AsyncCallback<string | ArrayBuffer>)：
       // 回调签名是 (err, data)，不是 MessageEvent 对象。
       ws.on('message', (err: BusinessError, data: string | ArrayBuffer) => {
-        if (err) {
-          return;
-        }
+        if (err || this.ws !== ws) return;
         const text = typeof data === 'string' ? data : TEXT_DECODER.decodeToString(new Uint8Array(data));
-        this.onText(text);
+        this.onText(ws, text).catch((error: Error) => this.drop(ws, error));
       });
 
       ws.on('error', (err: BusinessError) => {
-        this.readyReject?.(new Error(`WebSocket 错误: ${err.message}`));
+        this.drop(ws, new Error(`WebSocket 错误: ${err.message}`));
       });
 
       ws.on('close', () => {
-        this.key = null;
+        this.drop(ws, new Error('网关连接已断开'));
       });
 
       ws.connect(url, (err: BusinessError) => {
-        if (err) reject(new Error(`连接失败: ${err.code} ${err.message}`));
+        if (err) this.drop(ws, new Error(`连接失败: ${err.code} ${err.message}`));
       });
     });
   }
 
   private privateKey: bigint | null = null;
-  private publicKey: Uint8Array | null = null;
 
-  private async onText(text: string): Promise<void> {
+  private drop(ws: webSocket.WebSocket, error: Error, retry: boolean = true): void {
+    if (this.ws !== ws) return;
+    this.ws = null;
+    this.key = null;
+    this.privateKey = null;
+    this.seq = 0;
+    this.sendTail = Promise.resolve();
+    this.token = '';
+    clearTimeout(this.handshakeTimer);
+    this.readyReject?.(error);
+    this.readyResolve = null;
+    this.readyReject = null;
+    this.pending.forEach((waiter: Pending) => {
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+    });
+    this.pending.clear();
+    AppStorage.setOrCreate<boolean>('gatewayConnected', false);
+    ws.close({ code: 1000, reason: 'closed' }).catch(() => {});
+    if (retry) this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    if (!this.connection || this.retryTimer !== -1) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = -1;
+      this.reconnect();
+    }, this.retryDelay);
+    this.retryDelay = Math.min(this.retryDelay * 2, 10000);
+  }
+
+  private async reconnect(): Promise<void> {
+    const connection = this.connection;
+    if (!connection) return;
+    try {
+      await this.connect(connection.url);
+      if (this.connection !== connection) return;
+      if (!await this.login(connection.name, connection.password)) {
+        this.connection = null;
+        if (this.ws) this.drop(this.ws, new Error('会话已失效，请重新登录'));
+        return;
+      }
+      this.retryDelay = 1000;
+      this.dispatchEvent('gateway.reconnected', new Object());
+    } catch (e) {
+      if (this.connection === connection) {
+        if (this.ws) this.drop(this.ws, e as Error);
+        this.scheduleReconnect();
+      }
+    }
+  }
+
+  async signIn(url: string, name: string, password: string): Promise<boolean> {
+    this.connection = null;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = -1;
+    try {
+      await this.connect(url);
+      if (!await this.login(name, password)) {
+        if (this.ws) this.drop(this.ws, new Error('用户名或口令错误'));
+        return false;
+      }
+      this.connection = { url: url, name: name, password: password };
+      this.retryDelay = 1000;
+      return true;
+    } catch (e) {
+      if (this.ws) this.drop(this.ws, e as Error);
+      throw e;
+    }
+  }
+
+  private async onText(ws: webSocket.WebSocket, text: string): Promise<void> {
     let msg: Record<string, Object>;
     try {
       msg = JSON.parse(text) as Record<string, Object>;
@@ -162,23 +253,29 @@ export class GatewayClient {
 
     const type = msg.type as string | undefined;
     if (type === 'hello_ack') {
+      if (this.privateKey === null || !this.readyResolve) return;
       const serverPub = base64ToBytes(msg.pubKey as string);
       const salt = base64ToBytes(msg.salt as string);
-      console.info('[GW] hello_ack serverPub=' + (msg.pubKey as string) + ' salt=' + (msg.salt as string));
-      const secret = await deriveSecret(this.privateKey!, serverPub);
-      this.key = await deriveSessionKey(secret, salt);
-      console.info('[GW] 会话密钥已派生');
+      const secret = await deriveSecret(this.privateKey, serverPub);
+      const key = await deriveSessionKey(secret, salt);
+      if (this.ws !== ws) return;
+      this.key = key;
+      this.privateKey = null;
+      clearTimeout(this.handshakeTimer);
       this.readyResolve?.();
+      this.readyResolve = null;
+      this.readyReject = null;
       return;
     }
 
     if (type === 'error') {
-      this.readyReject?.(new Error(msg.message as string));
+      this.drop(ws, new Error(msg.message as string));
       return;
     }
 
     const envelope: Envelope = JSON.parse(text) as Envelope;
-    if (envelope.v !== 1 || !envelope.payload) {
+    const key = this.key;
+    if (!key || envelope.v !== 1 || !envelope.payload) {
       console.warn('[GW] 非法信封');
       return;
     }
@@ -187,16 +284,17 @@ export class GatewayClient {
     const aad = TEXT_ENCODER.encodeInto(`${envelope.id}:${envelope.seq}`);
     let body: Uint8Array;
     try {
-      body = await open(this.key!, { nonce: base64ToBytes(envelope.nonce), payload: base64ToBytes(envelope.payload) }, aad);
+      body = await open(key, { nonce: base64ToBytes(envelope.nonce), payload: base64ToBytes(envelope.payload) }, aad);
     } catch (e) {
       console.error('[GW] 解密失败: ' + (e as Error).message);
       return; // 解密失败：报文被篡改或密钥不匹配，静默丢弃
     }
+    if (this.ws !== ws) return;
     const bodyText = TEXT_DECODER.decodeToString(body);
 
     if (envelope.kind === 'evt') {
       const evt: PushEvent = JSON.parse(bodyText) as PushEvent;
-      this.onEvent?.(evt.event, evt.data);
+      this.dispatchEvent(evt.event, evt.data);
       return;
     }
 
@@ -211,11 +309,20 @@ export class GatewayClient {
 
   /** 发送加密请求（params 必须是显式类型的对象，ArkTS 不接受裸字面量） */
   async request<T>(method: string, params?: Object): Promise<ApiResponse<T>> {
-    if (!this.key || !this.ws) throw new Error('尚未完成密钥协商');
+    const ws = this.ws;
+    const key = this.key;
+    if (!key || !ws) throw new Error('网关未连接');
+    return new Promise<ApiResponse<T>>((resolve, reject) => {
+      const send = this.sendTail.then(() => this.sendRequest(ws, key, method, params,
+        resolve as (value: ApiResponse<Object>) => void, reject));
+      this.sendTail = send.catch((error: Error) => reject(error));
+    });
+  }
 
+  private async sendRequest(ws: webSocket.WebSocket, key: Uint8Array, method: string, params: Object | undefined,
+    resolve: (value: ApiResponse<Object>) => void, reject: (err: Error) => void): Promise<void> {
+    if (this.ws !== ws) throw new Error('请求已取消，网关连接断开');
     const id = util.generateRandomUUID(false);
-    // ⚠️ 必须先把序号取成局部常量：seal() 是异步的，若期间别的请求把 this.seq 递增，
-    // 信封里带的 seq 就会与 AAD 用的 seq 不一致，网关侧 GCM 校验必然失败（实测 seq=4 偶发）。
     const seq: number = this.seq + 1;
     this.seq = seq;
     const aad = TEXT_ENCODER.encodeInto(`${id}:${seq}`);
@@ -225,7 +332,8 @@ export class GatewayClient {
       token: this.token,
     };
     const body = TEXT_ENCODER.encodeInto(JSON.stringify(bodyObj));
-    const sealed = await seal(this.key, body, aad);
+    const sealed = await seal(key, body, aad);
+    if (this.ws !== ws) throw new Error('请求已取消，网关连接断开');
 
     const envelope: Envelope = {
       v: 1,
@@ -236,47 +344,48 @@ export class GatewayClient {
       payload: bytesToBase64(sealed.payload),
     };
 
-    const promise = new Promise<ApiResponse<T>>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`请求超时: ${method}`));
-      }, 8000);
-      const p: Pending = {
-        resolve: resolve as (value: ApiResponse<Object>) => void,
-        reject: reject,
-        timer: timer as number,
-      };
-      this.pending.set(id, p);
-    });
-
-    this.ws.send(JSON.stringify(envelope));
-    console.info('[GW] 请求已发送 ' + method + ' id=' + id + ' seq=' + this.seq);
-    return promise;
+    const timer = setTimeout(() => {
+      this.pending.delete(id);
+      reject(new Error(`请求超时: ${method}`));
+    }, 8000);
+    const pending: Pending = { resolve: resolve, reject: reject, timer: timer };
+    this.pending.set(id, pending);
+    try {
+      if (!await ws.send(JSON.stringify(envelope))) throw new Error('请求发送失败');
+    } catch (e) {
+      clearTimeout(timer);
+      this.pending.delete(id);
+      this.drop(ws, new Error('网关发送失败'));
+      throw e;
+    }
   }
 
   async login(name: string, password: string): Promise<boolean> {
+    const ws = this.ws;
     const params: LoginParams = { name: name, password: password };
     const res = await this.request<LoginResult>('auth.login', params);
+    if (this.ws !== ws) throw new Error('登录时网关连接断开');
     if (res.ok && res.data) {
       this.token = res.data.token;
       this.roleValue = res.data.role;
       this.userName = res.data.user.name;
       this.displayName = res.data.user.displayName ?? res.data.user.name;
+      AppStorage.setOrCreate<boolean>('gatewayConnected', true);
       return true;
     }
     return false;
   }
 
   async logout(): Promise<void> {
+    this.connection = null;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = -1;
     try {
       await this.request<Object>('auth.logout');
     } catch (e) {
       // 网络断开时也要清本地状态
     }
-    this.token = '';
-    this.roleValue = 'member';
-    this.userName = '';
-    this.displayName = '';
+    this.close();
   }
 
   async me(): Promise<UserSummary | undefined> {
@@ -425,10 +534,13 @@ export class GatewayClient {
   }
 
   close(): void {
-    this.ws?.close({ code: 1000, reason: 'bye' });
-    this.ws = null;
-    this.key = null;
-    this.token = '';
+    this.connection = null;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = -1;
+    if (this.ws) this.drop(this.ws, new Error('已关闭网关连接'));
+    this.roleValue = 'member';
+    this.userName = '';
+    this.displayName = '';
   }
 }
 

@@ -25,6 +25,7 @@ struct AdminHomePage {
   @State busy: boolean = false;
   @State activeTab: string = 'devices';
   @State childRefreshToken: number = 0;
+  @StorageProp('gatewayConnected') connected: boolean = false;
 
   aboutToAppear(): void {
     gateway.onEvent = () => this.refresh();
@@ -209,6 +210,9 @@ struct AdminHomePage {
 
   build() {
     Column() {
+      if (!this.connected) {
+        Text('网关连接已断开').fontSize(12).fontColor('#B42318').margin({ top: 12 })
+      }
       Column() {
         if (this.activeTab === 'devices') {
           this.deviceContent()

@@ -41,6 +41,7 @@ struct MemberHomePage {
   @State oldPassword: string = '';
   @State newPassword: string = '';
   @State showPassword: boolean = false;
+  @StorageProp('gatewayConnected') connected: boolean = false;
   private centers: MemberCenterCard[] = [
     { title: '照明中心', desc: '开关 · 调光 · 色温', page: 'pages/LightingPage', color: '#FFB74D' },
     { title: '温湿度 / 空调', desc: '温度 · 湿度 · 空调', page: 'pages/ClimatePage', color: '#4FC3F7' },
@@ -447,6 +448,9 @@ struct MemberHomePage {
 
   build() {
     Column() {
+      if (!this.connected) {
+        Text('网关连接已断开').fontSize(12).fontColor('#B42318').margin({ top: 12 })
+      }
       Column() {
         if (this.activeTab === 'devices') {
           this.devicesContent()

@@ -18,22 +18,30 @@ struct LoginPage {
   @State status: string = '未连接';
 
   aboutToAppear(): void {
-    // 只记住网关地址这个连接偏好，不缓存设备/账号等业务数据。
     PersistentStorage.persistProp('gatewayHost', '');
+    PersistentStorage.persistProp('gatewayPort', '8765');
     this.host = AppStorage.get<string>('gatewayHost') ?? '';
+    this.port = AppStorage.get<string>('gatewayPort') ?? '8765';
   }
 
   async doLogin(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
-    this.status = '正在协商密钥…';
+    this.status = '正在连接网关…';
     try {
-      const url = `ws://${this.host}:${this.port}`;
-      await gateway.connect(url);
-      this.status = '密钥协商完成，正在登录…';
-      const ok = await gateway.login(this.user, this.password);
+      const address = this.host.trim();
+      const match = /^(?:(wss?):\/\/)?([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::([0-9]+))?\/?$/i.exec(address);
+      const port = match?.[3] ?? this.port.trim();
+      if (!match || !/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+        throw new Error('请输入网关主机名或 ws:// / wss:// 地址和有效端口');
+      }
+      const scheme = (match[1] ?? 'ws').toLowerCase();
+      const url = `${scheme}://${match[2]}:${port}`;
+      const ok = await gateway.signIn(url, this.user, this.password);
       if (ok) {
-        AppStorage.setOrCreate<string>('gatewayHost', this.host.trim());
+        AppStorage.setOrCreate<string>('gatewayHost', address);
+        AppStorage.setOrCreate<string>('gatewayPort', port);
+        this.password = '';
         this.status = gateway.isAdmin ? '登录成功（管理员）' : '登录成功（普通用户）';
         router.replaceUrl({ url: gateway.isAdmin ? 'pages/AdminHomePage' : 'pages/MemberHomePage' });
       } else {
@@ -53,7 +61,7 @@ struct LoginPage {
       Text('OpenHarmony 网关 · 加密连接').fontSize(14).fontColor('#666')
 
       Row({ space: 8 }) {
-        TextInput({ text: this.host, placeholder: '192.168.1.100' })
+        TextInput({ text: this.host, placeholder: 'wss://gateway.example' })
           .layoutWeight(2)
           .onChange((v: string) => (this.host = v))
         TextInput({ text: this.port, placeholder: '端口' })
