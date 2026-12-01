@@ -9,9 +9,10 @@
  *   node gateway/main.mjs --port 9000 --log debug
  */
 
+import { join } from 'node:path';
 import { GatewayApp } from './app.mjs';
 import { ApiService } from './services/api.mjs';
-import { GatewayWsServer } from './services/ws.mjs';
+import { GatewayWsServer, loadTlsConfig } from './services/ws.mjs';
 import { MqttBroker } from './drivers/mqtt/broker.mjs';
 import { createLogger } from './core/log.mjs';
 
@@ -24,7 +25,8 @@ function parseArgs(argv) {
     mqtt: false,
     log: 'info',
     lan: [],
-    state: `${process.cwd()}/.runtime/gateway-state.json`,
+    dataDir: '.runtime',
+    state: undefined,
     sim: true,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -48,6 +50,16 @@ function parseArgs(argv) {
       case '--log':
         args.log = argv[++i];
         break;
+      case '--data-dir':
+      case '--tls-key':
+      case '--tls-cert': {
+        const value = argv[++i];
+        if (!value || value.startsWith('--')) throw new Error(`${a} 需要文件或目录路径`);
+        if (a === '--data-dir') args.dataDir = value;
+        if (a === '--tls-key') args.keyPath = value;
+        if (a === '--tls-cert') args.certPath = value;
+        break;
+      }
       case '--lan':
         args.lan.push(argv[++i]);
         break;
@@ -64,6 +76,7 @@ function parseArgs(argv) {
       case '-h':
         console.log('用法: node gateway/main.mjs [--port 8765] [--host 0.0.0.0] [--lan http://127.0.0.1:9100]');
         console.log('       [--mqtt] [--broker] [--broker-port 1883] [--log info] [--state <file>] [--no-persist] [--no-sim]');
+        console.log('       [--data-dir <dir>] [--tls-key <PEM> --tls-cert <PEM>]');
         process.exit(0);
         break;
       default:
@@ -71,12 +84,23 @@ function parseArgs(argv) {
     }
   }
   if (args.broker) args.mqtt = true;
+  if (args.state === undefined) args.state = join(args.dataDir, 'gateway-state.json');
   return args;
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const logger = createLogger({ level: args.log, scope: 'main' });
+  const tls = loadTlsConfig(args);
+  const passphrase = process.env.GATEWAY_KEYSTORE_PASSPHRASE;
+  const adminPassword = process.env.GATEWAY_ADMIN_PASSWORD;
+  const accessPin = process.env.GATEWAY_ACCESS_PIN;
+  if (tls && (!passphrase || passphrase.length < 12 || !adminPassword || adminPassword.length < 12)) {
+    throw new Error('WSS 需要设置至少 12 字符的 GATEWAY_ADMIN_PASSWORD 和 GATEWAY_KEYSTORE_PASSPHRASE');
+  }
+  if (tls && accessPin !== undefined && (!/^\d{4,8}$/.test(accessPin) || accessPin === '2468')) {
+    throw new Error('GATEWAY_ACCESS_PIN 必须为 4–8 位数字，且需更换演示 PIN');
+  }
 
   let broker = null;
   if (args.broker) {
@@ -92,7 +116,9 @@ async function main() {
       logLevel: args.log,
       gatewayId: 'gateway-001',
       mqtt: { enabled: args.mqtt, host: '127.0.0.1', port: args.brokerPort },
-      keystore: { file: `${process.cwd()}/.runtime/keys.json`, passphrase: 'home-control-dev' },
+      keystore: { file: join(args.dataDir, 'keys.json'), passphrase: passphrase ?? 'home-control-dev' },
+      accounts: tls ? { adminPassword, demoAccounts: false } : undefined,
+      access: tls ? { pin: accessPin ?? null } : undefined,
       lanGateways: args.lan,
       persistenceFile: args.state,
       simDriver: args.sim,
@@ -102,14 +128,15 @@ async function main() {
   await app.start({ withMqtt: args.mqtt });
 
   const api = new ApiService({ app });
-  const ws = new GatewayWsServer({ api, app, logger: logger.child('ws'), host: args.host, port: args.port });
+  const ws = new GatewayWsServer({ api, app, logger: logger.child('ws'), host: args.host, port: args.port, tls });
   const info = await ws.listen();
 
   console.log('');
   console.log('  家居设备控制系统 · OpenHarmony 网关');
   console.log(`  设备 ${app.registry.listDevices().length} 台 / 区域 ${app.registry.listAreas().length} 个 / 适配器 ${app.adapters.list().length} 个`);
-  console.log(`  WebSocket : ws://${info.host}:${info.port}${args.broker ? `  MQTT: ${args.brokerPort}` : ''}`);
-  console.log('  账户      : admin/admin12345 · member/member12345 · guest/guest12345');
+  const host = info.host.includes(':') ? `[${info.host}]` : info.host;
+  console.log(`  WebSocket : ${info.secure ? 'wss' : 'ws'}://${host}:${info.port}${args.broker ? `  MQTT: ${args.brokerPort}` : ''}`);
+  console.log(info.secure ? '  账户      : 参照部署配置' : '  演示账户  : admin / member / guest');
   console.log('  状态文件  :', args.state ?? '(已关闭持久化)');
   console.log('  契约指纹  :', app.keystore?.fingerprint);
   console.log('');

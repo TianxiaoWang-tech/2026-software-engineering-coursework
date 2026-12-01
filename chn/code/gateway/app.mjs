@@ -27,6 +27,7 @@ import { PermissionService } from './security/permissions.mjs';
 import { MemberService } from './services/members.mjs';
 import { PersistenceService } from './services/persistence.mjs';
 import { FileKeyStore } from './security/keystore.mjs';
+import { verifyPassword } from './security/crypto.mjs';
 import { randomId } from './security/crypto.mjs';
 
 export const GATEWAY_VERSION = '1.0.0';
@@ -88,6 +89,7 @@ export class GatewayApp {
       control: this.control,
       logger: this.logger,
       now,
+      config: this.config.access,
     });
     this.scenes = new SceneService({ bus: this.bus, control: this.control, logger: this.logger, now });
     this.automations = new AutomationEngine({
@@ -139,11 +141,13 @@ export class GatewayApp {
   }
 
   /** 初始账户：首次启动创建管理员（FR-7.1） */
-  initAccounts({ adminName = 'admin', adminPassword = 'admin12345' } = {}) {
+  initAccounts({ adminName = 'admin', adminPassword = 'admin12345', demoAccounts = true } = {}) {
     if (this.users.list().length === 0) {
       this.users.create({ name: adminName, password: adminPassword, role: 'admin' });
-      this.users.create({ name: 'member', password: 'member12345', role: 'member' });
-      this.users.create({ name: 'guest', password: 'guest12345', role: 'guest' });
+      if (demoAccounts) {
+        this.users.create({ name: 'member', password: 'member12345', role: 'member' });
+        this.users.create({ name: 'guest', password: 'guest12345', role: 'guest' });
+      }
     }
     return this.users.list();
   }
@@ -226,7 +230,15 @@ export class GatewayApp {
     if (saved?.users?.length) {
       this.users.load(saved.users);
     } else {
-      this.initAccounts();
+      this.initAccounts(this.config.accounts);
+    }
+    if (this.config.accounts?.demoAccounts === false) {
+      for (const user of this.users.list().filter((item) => item.enabled)) {
+        const defaults = ['admin12345', 'member12345', 'guest12345'];
+        if (defaults.some((password) => verifyPassword(password, { hash: user.passwordHash, salt: user.salt }))) {
+          throw new Error('已启用的账户仍使用演示口令。请更新口令或使用独立的数据目录');
+        }
+      }
     }
     if (saved?.acl) this.permissions.load(saved.acl);
     this.initAdapters();

@@ -15,6 +15,7 @@
 
 import crypto from 'node:crypto';
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { AppError, ErrorCode } from '../core/errors.mjs';
@@ -99,7 +100,7 @@ export class GatewayWsServer extends EventEmitter {
   async listen() {
     const handler = (req, socket) => this.onUpgrade(req, socket);
     this.server = this.tls
-      ? (await import('node:https')).createServer({ key: this.tls.key, cert: this.tls.cert })
+      ? (await import('node:https')).createServer({ key: this.tls.key, cert: this.tls.cert, minVersion: 'TLSv1.2' })
       : http.createServer();
     this.server.on('upgrade', handler);
     this.server.on('request', (req, res) => {
@@ -320,8 +321,9 @@ export class GatewayWsServer extends EventEmitter {
 
 /** 解析 tls 配置：证书文件存在才启用 */
 export function loadTlsConfig({ keyPath, certPath }) {
-  if (!keyPath || !certPath) return null;
-  return { key: keyPath, cert: certPath };
+  if (!keyPath && !certPath) return null;
+  if (!keyPath || !certPath) throw new Error('--tls-key 和 --tls-cert 必须同时指定');
+  return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
 }
 
 export { URL };

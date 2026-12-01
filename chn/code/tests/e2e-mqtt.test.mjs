@@ -76,6 +76,31 @@ test('e2e: 通过 MQTT 控制设备并收到回执（FR-3.4）', async () => {
   }
 });
 
+test('e2e: 网关重启后从 Broker 读回仍在线的灯态', async () => {
+  const broker = new MqttBroker({ port: 0 });
+  const { port } = await broker.listen();
+  const sim = new DeviceSimulator({ port, devices: demoDevices() });
+  const config = { mqtt: { enabled: true, host: '127.0.0.1', port }, simDriver: false };
+  let app = new GatewayApp({ logger: silent, config });
+  try {
+    await sim.start();
+    await app.start();
+    const deviceId = 'mqtt-light-1';
+    assert.ok(await waitFor(() => app.registry.hasDevice(deviceId)));
+    assert.equal((await app.control.control({ deviceId, capability: 'switch', value: true })).ok, true);
+    assert.ok(await waitFor(() => app.registry.getState(deviceId).switch === true));
+    await app.stop();
+
+    app = new GatewayApp({ logger: silent, config });
+    await app.start();
+    assert.ok(await waitFor(() => app.registry.hasDevice(deviceId) && app.registry.getState(deviceId).switch === true));
+  } finally {
+    await app.stop();
+    await sim.stop();
+    await broker.close();
+  }
+});
+
 test('e2e: 设备掉线后网关在超时内标记离线（FR-1.7）', async () => {
   const broker = new MqttBroker({ port: 0 });
   const { port } = await broker.listen();
