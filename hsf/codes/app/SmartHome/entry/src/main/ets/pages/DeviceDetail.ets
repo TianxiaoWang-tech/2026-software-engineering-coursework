@@ -1,6 +1,6 @@
 import { AcFanSpeed, AcMode, DeviceKind, DeviceState, ModeOption, SpeedOption } from '../model/DeviceModel';
 import { DevicePort } from '../ports/DevicePort';
-import { getDevicePort } from '../services/AdapterProvider';
+import { getActiveGateway, getDevicePort } from '../services/AdapterProvider';
 
 const PAGE_BG: string = '#F3F5F9';
 const CARD_BG: string = '#FFFFFF';
@@ -11,6 +11,8 @@ const CHIP_BG: string = '#E8EEFC';
 @Component
 struct DeviceDetail {
   @State device: DeviceState = new DeviceState('', '设备', DeviceKind.LIGHT, '');
+  @State remote: boolean = false;
+  @State doorPin: string = '';
   private deviceId: string = '';
   private port: DevicePort = getDevicePort();
   private modeOptions: ModeOption[] = [
@@ -30,6 +32,8 @@ struct DeviceDetail {
   };
 
   aboutToAppear(): void {
+    this.remote = getActiveGateway() !== null;
+    if (this.remote) this.modeOptions.push(new ModeOption(AcMode.DRY, '除湿'));
     this.deviceId = AppStorage.get<string>('selectedDeviceId') ?? '';
     this.port.subscribe(this.listener);
     const all: DeviceState[] = this.port.listDevices();
@@ -47,6 +51,11 @@ struct DeviceDetail {
     const d: DeviceState | undefined = this.port.getDevice(this.deviceId);
     if (d !== undefined) {
       this.device = d.copy();
+    } else if (this.device.id !== '') {
+      const stale = this.device.copy();
+      stale.online = false;
+      stale.statusText = '设备已不可用';
+      this.device = stale;
     }
   }
 
@@ -64,6 +73,7 @@ struct DeviceDetail {
       Row() {
         Text('电源').fontSize(15).fontColor('#1F2937').layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.device.on })
+          .enabled(this.device.canWrite('switch'))
           .onChange((isOn: boolean) => {
             this.port.setPower(this.deviceId, isOn);
           })
@@ -79,8 +89,11 @@ struct DeviceDetail {
         .width('100%')
         .trackThickness(6)
         .margin({ top: 8 })
+        .enabled(this.device.canWrite('brightness'))
         .onChange((value: number, mode: SliderChangeMode) => {
-          this.port.setBrightness(this.deviceId, Math.round(value));
+          if (!this.remote || mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+            this.port.setBrightness(this.deviceId, Math.round(value));
+          }
         })
     }
     .width('100%')
@@ -96,6 +109,7 @@ struct DeviceDetail {
       Row() {
         Text('电源').fontSize(15).fontColor('#1F2937').layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.device.on })
+          .enabled(this.device.canWrite('switch'))
           .onChange((isOn: boolean) => {
             this.port.setPower(this.deviceId, isOn);
           })
@@ -113,10 +127,11 @@ struct DeviceDetail {
             .textAlign(TextAlign.Center)
             .backgroundColor(CHIP_BG)
             .borderRadius(18)
+            .enabled(this.device.canWrite('target_temp') && Number.isFinite(this.device.targetTemp) && this.device.targetTemp > this.device.minTargetTemp)
             .onClick(() => {
               this.port.setTargetTemp(this.deviceId, this.device.targetTemp - 1);
             })
-          Text(this.device.targetTemp + '°C')
+          Text(Number.isFinite(this.device.targetTemp) ? this.device.targetTemp + '°C' : '--')
             .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor('#1F2937')
@@ -130,6 +145,7 @@ struct DeviceDetail {
             .textAlign(TextAlign.Center)
             .backgroundColor(CHIP_BG)
             .borderRadius(18)
+            .enabled(this.device.canWrite('target_temp') && Number.isFinite(this.device.targetTemp) && this.device.targetTemp < this.device.maxTargetTemp)
             .onClick(() => {
               this.port.setTargetTemp(this.deviceId, this.device.targetTemp + 1);
             })
@@ -149,6 +165,7 @@ struct DeviceDetail {
             .backgroundColor(this.device.mode === opt.mode ? ACCENT : CHIP_BG)
             .borderRadius(16)
             .margin({ left: 4, right: 4 })
+            .enabled(this.device.canWriteEnum('hvac_mode', opt.mode))
             .onClick(() => {
               this.port.setAcMode(this.deviceId, opt.mode);
             })
@@ -168,6 +185,7 @@ struct DeviceDetail {
             .backgroundColor(this.device.fanSpeed === opt.speed ? ACCENT : CHIP_BG)
             .borderRadius(16)
             .margin({ left: 4, right: 4 })
+            .enabled(this.device.canWriteEnum('fan_speed', opt.speed))
             .onClick(() => {
               this.port.setAcFanSpeed(this.deviceId, opt.speed);
             })
@@ -188,13 +206,13 @@ struct DeviceDetail {
     Column() {
       Row() {
         Column() {
-          Text(this.device.temperature.toFixed(1)).fontSize(40).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text(Number.isFinite(this.device.temperature) ? this.device.temperature.toFixed(1) : '--').fontSize(40).fontWeight(FontWeight.Bold).fontColor('#1F2937')
           Text('温度 °C').fontSize(12).fontColor('#8A94A6')
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
         Column() {
-          Text(this.device.humidity.toString()).fontSize(40).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text(Number.isFinite(this.device.humidity) ? this.device.humidity.toString() : '--').fontSize(40).fontWeight(FontWeight.Bold).fontColor('#1F2937')
           Text('湿度 %RH').fontSize(12).fontColor('#8A94A6')
         }
         .layoutWeight(1)
@@ -202,12 +220,14 @@ struct DeviceDetail {
       }
       .width('100%')
       Divider().margin({ top: 14, bottom: 14 })
-      Row() {
-        Text('电量').fontSize(15).fontColor('#1F2937').layoutWeight(1)
-        Text(this.device.battery + ' %').fontSize(15).fontColor(ACCENT)
+      if (!this.remote) {
+        Row() {
+          Text('电量').fontSize(15).fontColor('#1F2937').layoutWeight(1)
+          Text(this.device.battery + ' %').fontSize(15).fontColor(ACCENT)
+        }
+        .width('100%')
       }
-      .width('100%')
-      Text('数据来源：LocalMockAdapter 每 2 秒随机漂移；同房间空调开启时会向目标温度靠拢。')
+      Text(this.remote ? '数据由网关上报' : '数据来自本地模拟')
         .fontSize(12)
         .fontColor('#8A94A6')
         .width('100%')
@@ -276,7 +296,13 @@ struct DeviceDetail {
         .width('100%')
         .textAlign(TextAlign.Center)
         .margin({ top: 8, bottom: 6 })
-      Text('虚拟门锁，无真实硬件').fontSize(12).fontColor('#8A94A6').width('100%').textAlign(TextAlign.Center)
+      Text(this.device.simulated ? '模拟门锁' : '门禁状态由网关上报')
+        .fontSize(12).fontColor('#8A94A6').width('100%').textAlign(TextAlign.Center)
+      if (this.remote) {
+        TextInput({ text: this.doorPin, placeholder: '输入门禁 PIN 后解锁' })
+          .type(InputType.Password).margin({ top: 10 }).enabled(this.device.canWrite('lock'))
+          .onChange((value: string) => { this.doorPin = value; })
+      }
       Row() {
         Button('上锁')
           .fontSize(14)
@@ -284,6 +310,7 @@ struct DeviceDetail {
           .layoutWeight(1)
           .backgroundColor(ACCENT)
           .fontColor('#FFFFFF')
+          .enabled(this.device.canWrite('lock'))
           .onClick(() => {
             this.port.setLockState(this.deviceId, true);
           })
@@ -294,18 +321,27 @@ struct DeviceDetail {
           .backgroundColor(CHIP_BG)
           .fontColor(ACCENT)
           .margin({ left: 12 })
+          .enabled(this.device.canWrite('lock') && (!this.remote || this.doorPin.length >= 4))
           .onClick(() => {
-            this.port.setLockState(this.deviceId, false);
+            const remote = getActiveGateway();
+            if (remote !== null) {
+              remote.openLock(this.deviceId, this.doorPin.trim());
+              this.doorPin = '';
+            } else {
+              this.port.setLockState(this.deviceId, false);
+            }
           })
       }
       .width('100%')
       .margin({ top: 18 })
       Divider().margin({ top: 16, bottom: 14 })
-      Row() {
-        Text('电量').fontSize(15).fontColor('#1F2937').layoutWeight(1)
-        Text(this.device.battery + ' %').fontSize(15).fontColor(ACCENT)
+      if (!this.remote) {
+        Row() {
+          Text('电量').fontSize(15).fontColor('#1F2937').layoutWeight(1)
+          Text(this.device.battery + ' %').fontSize(15).fontColor(ACCENT)
+        }
+        .width('100%')
       }
-      .width('100%')
     }
     .width('100%')
     .padding(16)
@@ -444,7 +480,10 @@ struct DeviceDetail {
             } else {
               this.smokePanel()
             }
-            Text('设备抽象层：当前实现 = LocalMockAdapter（无硬件仿真）')
+            if (this.device.commandText !== '') {
+              Text(this.device.commandText).width('100%').fontSize(14).fontColor('#5A6476').margin({ top: 12 })
+            }
+            Text(this.remote ? '网关设备' : '本地模拟设备')
               .fontSize(11)
               .fontColor('#9AA3B2')
               .width('100%')

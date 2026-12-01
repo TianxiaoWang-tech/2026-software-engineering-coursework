@@ -1,8 +1,8 @@
-# SmartHome · 鸿蒙智能家居仿真 Demo（P1）
+# SmartHome · 鸿蒙智能家居
 
-无硬件阶段的智能家居演示工程：基于 HarmonyOS / ArkTS 原生开发，用 **LocalMockAdapter** 在 App 内模拟一整套虚拟设备（灯、温湿度、空调、窗帘、门锁、烟感），界面与设备接入完全解耦。后续接真实设备或 Home Assistant / MQTT 网关时，只需替换 Adapter，UI 不动。
+基于 HarmonyOS 和 ArkTS 的智能家居 App。默认使用 `LocalMockAdapter` 模拟灯、温湿度、空调、窗帘、门锁和烟感。首页可通过「网关设置」连接独立控制中心，远端模式由网关提供灯、温湿度、空调、门禁和场景。
 
-## 当前能力（P1）
+## 本地模拟和远端模式
 
 - 首页「我的家」：房间分组卡片、温度/湿度实时指标（每 2 秒刷新）、设备开关、在线状态
 - 场景按钮：回家 / 离家 / 睡眠，一键联动灯、空调、窗帘、门锁
@@ -16,12 +16,14 @@
 pages/ (UI: Home / DeviceDetail)
    │  只依赖 DevicePort 接口
 ports/DevicePort.ets           设备操作与订阅接口
-services/AdapterProvider.ets   适配器选择（当前 = LocalMockAdapter）
+services/AdapterProvider.ets   选择端内模拟或已登录网关
 adapters/LocalMockAdapter.ets  端内虚拟设备 + 2s tick + 传感器漂移
+adapters/GatewayAdapter.ets    查询、控制回执、推送刷新与重连
+net/GatewayClient.ets        WSS / WS + X25519 / AES-GCM 网关协议
 model/DeviceModel.ets          设备物模型（DeviceKind / DeviceState ...）
 ```
 
-后续新增 `adapters/HaAdapter.ets` 或 `adapters/MqttAdapter.ets` 后，只需在 `AdapterProvider` 里切换实现。
+在「网关设置」输入完整的 `wss://主机名:端口` 及账号口令。远端解锁需要在门禁详情输入网关设置的 PIN。远端模式按网关设备和能力显示，状态确认依赖网关回报。演示可使用 `ws://`，此时网关必须显式开启局域网演示连接。
 
 ## 构建与运行
 
@@ -55,4 +57,5 @@ hdc shell aa start -a EntryAbility -b com.hsf.smarthome
 
 - 未配置签名（模拟器可跳过；真机与最终提交需补 `build-profile.json5` 的 signingConfigs）
 - 设备数据仅在内存中，重启 App 回到初始状态（后续接 `@ohos.data.relationalStore` 持久化）
-- 下一步：HA WebSocket/REST 适配器或自建 MQTT 网关适配器；规则引擎 / 历史曲线 / 能耗统计；真机移植（Hi3861 / Neptune 等 + MQTT）
+- 本次网关接入仍需在目标环境编译、签名和运行 HAP。窗帘和烟感操作目前由端内模拟提供。
+- [控制中心部署与联调说明](../../../../wlq/documents/控制中心联调与交付说明.md)
