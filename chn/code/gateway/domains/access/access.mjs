@@ -61,7 +61,7 @@ export class AccessService {
     }
 
     // 二次确认（FR-4.1）
-    if (confirm !== this.config.pin) {
+    if (this.config.pin === null || confirm !== this.config.pin) {
       this.record(userId, method, 'failure', '二次确认口令错误');
       this.bus.emit('door_denied', { deviceId, userId, reason: 'bad_confirm' });
       throw new AppError('二次确认口令错误', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });

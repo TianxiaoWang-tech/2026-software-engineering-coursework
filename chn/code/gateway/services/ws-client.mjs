@@ -7,6 +7,7 @@
  */
 
 import net from 'node:net';
+import tls from 'node:tls';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { seal, open } from '../security/crypto.mjs';
@@ -53,11 +54,13 @@ function decodeServerFrame(buf) {
 }
 
 export class GatewayClient extends EventEmitter {
-  constructor({ host = '127.0.0.1', port = 8765, logger = null } = {}) {
+  constructor({ host = '127.0.0.1', port = 8765, logger = null, secure = false, ca } = {}) {
     super();
     this.host = host;
     this.port = port;
     this.logger = logger;
+    this.secure = secure;
+    this.ca = ca;
     this.socket = null;
     this.buffer = Buffer.alloc(0);
     this.key = null;
@@ -68,20 +71,26 @@ export class GatewayClient extends EventEmitter {
 
   connect() {
     return new Promise((resolve, reject) => {
-      const socket = net.createConnection({ host: this.host, port: this.port });
+      const address = { host: this.host, port: this.port };
+      const socket = this.secure
+        ? tls.connect({ ...address, servername: net.isIP(this.host) ? undefined : this.host, ca: this.ca })
+        : net.createConnection(address);
       this.socket = socket;
       const wsKey = crypto.randomBytes(16).toString('base64');
 
       const onError = (err) => reject(err);
       socket.once('error', onError);
-      socket.once('connect', () => {
+      socket.once(this.secure ? 'secureConnect' : 'connect', () => {
+        const host = net.isIPv6(this.host) ? `[${this.host}]` : this.host;
         socket.write(
-          `GET / HTTP/1.1\r\nHost: ${this.host}:${this.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+          `GET / HTTP/1.1\r\nHost: ${host}:${this.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
             `Sec-WebSocket-Key: ${wsKey}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
         );
       });
 
       let handshakeDone = false;
+      const { publicKeyRaw, privateKey } = generateX25519KeyPair();
+      this.kp = { privateKey };
       socket.on('data', (chunk) => {
         this.buffer = Buffer.concat([this.buffer, chunk]);
 
@@ -100,6 +109,7 @@ export class GatewayClient extends EventEmitter {
           }
           handshakeDone = true;
           this.buffer = this.buffer.subarray(end + 4);
+          socket.write(encodeMaskedText(JSON.stringify({ type: 'hello', pubKey: publicKeyRaw.toString('base64') })));
         }
 
         for (;;) {
@@ -113,18 +123,6 @@ export class GatewayClient extends EventEmitter {
 
       socket.once('close', () => reject(new Error('连接已关闭')));
       socket.on('error', () => this.close());
-
-      // 握手完成后做 ECDH（X25519，32 字节原始公钥）
-      const { publicKeyRaw, privateKey } = generateX25519KeyPair();
-      this.kp = { publicKeyRaw, privateKey };
-      this.publicKeyRaw = publicKeyRaw;
-
-      const waitHello = setInterval(() => {
-        if (!handshakeDone) return;
-        clearInterval(waitHello);
-        socket.write(encodeMaskedText(JSON.stringify({ type: 'hello', pubKey: this.publicKeyRaw.toString('base64') })));
-      }, 5);
-      if (typeof waitHello.unref === 'function') waitHello.unref();
 
       this.once('ready', (info) => {
         socket.removeListener('error', onError);
@@ -178,6 +176,7 @@ export class GatewayClient extends EventEmitter {
       const waiter = this.pending.get(msg.id);
       if (waiter) {
         this.pending.delete(msg.id);
+        clearTimeout(waiter.timer);
         waiter.resolve(body);
       }
     }
@@ -214,5 +213,10 @@ export class GatewayClient extends EventEmitter {
     this.socket?.end();
     this.socket = null;
     this.key = null;
+    for (const waiter of this.pending.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error('连接已关闭'));
+    }
+    this.pending.clear();
   }
 }

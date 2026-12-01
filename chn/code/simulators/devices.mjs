@@ -89,7 +89,7 @@ export class DeviceSimulator {
 
       await client.subscribe(`home/${id}/set`, 1);
       await client.publish(`home/${id}/availability`, 'online', { qos: 1, retain: true });
-      await client.publish(`home/${id}/state`, JSON.stringify({ ...dev.state, ts: Date.now() }), { qos: 1 });
+      await client.publish(`home/${id}/state`, JSON.stringify({ ...dev.state, ts: Date.now() }), { qos: 1, retain: true });
       this.logger?.info(`sim device ready: ${id} (${dev.name})`);
     }
     this.running = true;
@@ -126,7 +126,7 @@ export class DeviceSimulator {
 
     // 先回执，再上报状态（贴近真实设备的执行顺序）
     dev.client.publish(`home/${deviceId}/ack`, JSON.stringify({ msg_id: cmd.msg_id, result: 'ok' }), { qos: 1 });
-    dev.client.publish(`home/${deviceId}/state`, JSON.stringify({ ...dev.state, ts: Date.now() }), { qos: 1 });
+    dev.client.publish(`home/${deviceId}/state`, JSON.stringify({ ...dev.state, ts: Date.now() }), { qos: 1, retain: true });
     this.logger?.debug(`sim device ${deviceId} applied ${capability}=${value}`);
   }
 
@@ -135,7 +135,7 @@ export class DeviceSimulator {
     const dev = this.devices.get(deviceId);
     if (!dev) return;
     Object.assign(dev.state, patch);
-    dev.client.publish(`home/${deviceId}/state`, JSON.stringify({ ...dev.state, ts: Date.now() }), { qos: 1 });
+    dev.client.publish(`home/${deviceId}/state`, JSON.stringify({ ...dev.state, ts: Date.now() }), { qos: 1, retain: true });
   }
 
   /** 模拟设备掉线（异常断开 → broker 发布遗嘱） */
