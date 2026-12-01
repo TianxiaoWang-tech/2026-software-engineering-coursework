@@ -35,8 +35,7 @@ Shot '01-home'
 
 # ---- 照明中心：开灯 + 拖亮度 ----
 Tap-Text '照明中心' -WaitMs 2000
-$tg = Find-Node -Type 'Toggle' -Index 0
-Touch-Point $tg.x $tg.y
+Tap-Text '开灯'
 Start-Sleep -Milliseconds 1200
 $slider = Find-Node -Type 'Slider' -Index 0
 Touch-Point ([int]($slider.x * 1.4)) $slider.y

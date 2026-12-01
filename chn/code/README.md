@@ -18,11 +18,11 @@ node scripts/demo.mjs
 # 2. 启动网关（含内置 MQTT Broker 与仿真家庭）
 node gateway/main.mjs --broker --mqtt
 
-# 3. 跑全部测试（46 项）
+# 3. 跑全部测试（72 项）
 node scripts/test-all.mjs
 ```
 
-启动后默认监听 `ws://127.0.0.1:8765`，账户：
+启动后默认监听 `ws://127.0.0.1:8765`。跨主机 WSS 部署、App 登录和单灯复测见[主线网关联调说明](../../wlq/documents/主线网关跨主机加密联调.md)。本地演示账户如下。
 
 | 账户 | 口令 | 权限 |
 |---|---|---|
@@ -53,12 +53,12 @@ node scripts/test-all.mjs
 │   ├── app.mjs                    #   组合根
 │   └── main.mjs                   #   进程入口
 │
-├── mobile/                        # HarmonyOS App（ArkTS，已编译签名并在模拟器验证）
+├── mobile/                        # HarmonyOS App（ArkTS）
 │   └── entry/src/main/ets/        #   6 页面 + 加密客户端
 │
 ├── simulators/                    # 设备仿真器（MQTT 灯/温湿度/空调）
 ├── scripts/                       # test-all.mjs、demo.mjs
-├── tests/                         # 75 项自动化用例
+├── tests/                         # 网关自动化用例
 ├── docs/                          # 设计/手册/测试报告/PPT 大纲/视频脚本
 ├── prompts/                       # AI 提示词记录（A/B/C/D 各自独占）
 ├── 01~04 *.md                     # 需求与协作文档
@@ -120,12 +120,12 @@ node scripts/test-all.mjs
 | 项 | 状态 |
 |---|---|
 | 网关全链路（12 设备 / 3 品牌 / 4 中心） | ✅ 可运行 |
-| 自动化测试 | ✅ 75/75 |
-| ArkTS 客户端 | ✅ 已编译成 HAP，并在官方模拟器（API 26）上跑通登录→四中心全链路 |
+| 自动化测试 | `node scripts/test-all.mjs` |
+| ArkTS 客户端 | 已有 API 26 模拟器上的四中心记录。WSS 集成版本的 HAP 待构建复验 |
 | 普通用户端 | ✅ `MemberHomePage`：设备 / 自动化 / 我的，含权限说明与退出登录 |
 | 自动化详情 | ✅ `AdminAutomationDetailPage`：详情、修改触发方式/动作/启用状态/普通用户 ACL |
 | 成员角色 | ✅ 新建成员可选管理员 / 普通用户 / 访客只读 |
-| TLS 实链路 | ⚠ 已留接口，测试用明文 + AEAD |
+| TLS 实链路 | Gateway WSS 和客户端通信逻辑已跨隔离网络联调。目标系统 HAP 待复验 |
 | 开发板部署 | ⚠ 待硬件 |
 
 上机截图见 [使用手册 第 9 节](docs/04-manual.md)；构建与复现步骤见 [HAP 构建指南 第 8 节](docs/08-build-guide.md)。

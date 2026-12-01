@@ -16,6 +16,7 @@ struct LoginPage {
   @State password: string = '';
   @State busy: boolean = false;
   @State status: string = '未连接';
+  @State showDemoAccounts: boolean = false;
 
   @Builder
   accountRow(label: string, name: string, pwd: string, desc: string, color: string) {
@@ -43,22 +44,30 @@ struct LoginPage {
   }
 
   aboutToAppear(): void {
-    // 只记住网关地址这个连接偏好，不缓存设备/账号等业务数据。
     PersistentStorage.persistProp('gatewayHost', '');
+    PersistentStorage.persistProp('gatewayPort', '8765');
     this.host = AppStorage.get<string>('gatewayHost') ?? '';
+    this.port = AppStorage.get<string>('gatewayPort') ?? '8765';
   }
 
   async doLogin(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
-    this.status = '正在协商密钥…';
+    this.status = '正在连接网关…';
     try {
-      const url = `ws://${this.host}:${this.port}`;
-      await gateway.connect(url);
-      this.status = '密钥协商完成，正在登录…';
-      const ok = await gateway.login(this.user, this.password);
+      const address = this.host.trim();
+      const match = /^(?:(wss?):\/\/)?([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::([0-9]+))?\/?$/i.exec(address);
+      const port = match?.[3] ?? this.port.trim();
+      if (!match || !/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+        throw new Error('请输入网关主机名或 ws:// / wss:// 地址和有效端口');
+      }
+      const scheme = (match[1] ?? 'ws').toLowerCase();
+      const url = `${scheme}://${match[2]}:${port}`;
+      const ok = await gateway.signIn(url, this.user, this.password);
       if (ok) {
-        AppStorage.setOrCreate<string>('gatewayHost', this.host.trim());
+        AppStorage.setOrCreate<string>('gatewayHost', address);
+        AppStorage.setOrCreate<string>('gatewayPort', port);
+        this.password = '';
         this.status = gateway.isAdmin ? '登录成功（管理员）'
           : (gateway.role === 'guest' ? '登录成功（访客，只读）' : '登录成功（普通用户）');
         router.replaceUrl({ url: gateway.isAdmin ? 'pages/AdminHomePage' : 'pages/MemberHomePage' });
@@ -79,9 +88,15 @@ struct LoginPage {
       Text('OpenHarmony 网关 · 加密连接').fontSize(14).fontColor('#666')
 
       Row({ space: 8 }) {
-        TextInput({ text: this.host, placeholder: '192.168.1.100' })
+        TextInput({ text: this.host, placeholder: 'wss://gateway.example' })
           .layoutWeight(2)
-          .onChange((v: string) => (this.host = v))
+          .onChange((v: string) => {
+            this.host = v;
+            if (this.showDemoAccounts && v.trim().toLowerCase().startsWith('wss://')) {
+              this.showDemoAccounts = false;
+              this.password = '';
+            }
+          })
         TextInput({ text: this.port, placeholder: '端口' })
           .layoutWeight(1)
           .type(InputType.Number)
@@ -105,14 +120,22 @@ struct LoginPage {
 
       Text(this.status).fontSize(12).fontColor('#888')
 
-      Column({ space: 2 }) {
-        Text('演示账号（点击填入，三个角色不同）')
-          .fontSize(11).fontColor('#8A94A6').width('100%').margin({ bottom: 2 })
-        this.accountRow('管理员', 'admin', 'admin12345', '全部权限：设备/网关/成员/自动化', '#4C7DF0')
-        this.accountRow('普通用户', 'member', 'member12345', '可控制管理员授权的设备与自动化', '#1D9A6C')
-        this.accountRow('访客只读', 'guest', 'guest12345', '只能查看，不能控制设备', '#B0B7C3')
+      if (!this.host.trim().toLowerCase().startsWith('wss://')) {
+        Button(this.showDemoAccounts ? '关闭演示账号' : '使用演示账号')
+          .fontSize(12)
+          .onClick(() => {
+            this.showDemoAccounts = !this.showDemoAccounts;
+            if (!this.showDemoAccounts) this.password = '';
+          })
+        if (this.showDemoAccounts) {
+          Column({ space: 2 }) {
+            this.accountRow('管理员', 'admin', 'admin12345', '全部权限：设备/网关/成员/自动化', '#4C7DF0')
+            this.accountRow('普通用户', 'member', 'member12345', '可控制管理员授权的设备与自动化', '#1D9A6C')
+            this.accountRow('访客只读', 'guest', 'guest12345', '只能查看，不能控制设备', '#B0B7C3')
+          }
+          .width('86%').padding(12).backgroundColor('#FFFFFF').borderRadius(12)
+        }
       }
-      .width('86%').padding(12).backgroundColor('#FFFFFF').borderRadius(12)
 
       Blank()
     }

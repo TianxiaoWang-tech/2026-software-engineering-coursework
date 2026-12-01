@@ -41,6 +41,7 @@ struct MemberHomePage {
   @State oldPassword: string = '';
   @State newPassword: string = '';
   @State showPassword: boolean = false;
+  @StorageProp('gatewayConnected') connected: boolean = false;
   @State loadingDevices: boolean = true;
   private loadAttempt: number = 0;
   private memberEventHandler: (event: string, data: Object) => void =
@@ -511,6 +512,9 @@ struct MemberHomePage {
 
   build() {
     Column() {
+      if (!this.connected) {
+        Text('网关连接已断开').fontSize(12).fontColor('#B42318').margin({ top: 12 })
+      }
       Column() {
         if (this.activeTab === 'devices') {
           this.devicesContent()
