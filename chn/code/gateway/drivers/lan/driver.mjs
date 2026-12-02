@@ -128,6 +128,16 @@ export class LanDriver {
     }
   }
 
+  /** 超时补偿读：只读指定设备的最新状态，不做全量周期轮询。 */
+  async refreshState(deviceId) {
+    const snapshot = await this.requestJson('GET', '/api/state');
+    const item = snapshot?.devices?.[deviceId];
+    if (!item) return null;
+    if (item.state) this.ctx?.emitState(deviceId, item.state);
+    this.setAvailability(deviceId, item.online !== false);
+    return item;
+  }
+
   async detach(deviceId) {
     this.devices.delete(deviceId);
     if (this.devices.size === 0) this.closeEvents();

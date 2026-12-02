@@ -173,6 +173,9 @@ export class GatewayClient extends EventEmitter {
       }
       if (msg.kind === 'evt') {
         this.emit('event', body);
+        if (typeof body?.seq === 'number') {
+          this.request('event.ack', { lastSeq: body.seq }).catch(() => {});
+        }
         return;
       }
       const waiter = this.pending.get(msg.id);

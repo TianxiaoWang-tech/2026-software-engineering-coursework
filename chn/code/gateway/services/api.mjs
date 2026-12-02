@@ -524,7 +524,9 @@ export class ApiService {
       detail: devices.filter((d) => !d.online).map((d) => d.name).join(', ') || '无',
     });
 
-    return { at: this.app.now(), checks };
+    this.app.metrics.staleDevices = devices.filter((d) =>
+      d.online && this.app.registry.isDeviceStale(d.id)).length;
+    return { at: this.app.now(), checks, metrics: { ...this.app.metrics } };
   }
 }
 

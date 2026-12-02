@@ -51,6 +51,10 @@ Node 中心网关（gateway/）
 - 管理员在“我的 → 网关 → 设备选择”修改选择，未选设备从中心网关移除；
 - 设备状态变化推送 `state.batch`，包含 `deviceId`、`revision`、`updatedAt`、`changes` 和当前 `state`；
 - 开锁记录通过 `access.logged` 推送，App 不本地写权威记录；
+- 每个客户端连接维护 `eventSeq/outbox`，App 累计 ACK；ACK 后删除重发窗口；
+- 客户端发现序号缺口时请求 `event.resync`，网关补发角色过滤后的 `state.snapshot`；
+- 登录成功后网关主动推送一次 `state.snapshot`；
+- 设备超过 TTL 没有状态变化时，中心网关按设备做补偿读（`state_request` 语义），不做全量周期轮询；
 - 设备选择持久化在网关状态文件，重启后恢复。
 
 ## 3. 数据模型

@@ -64,6 +64,12 @@ interface PushEvent {
   event: string;
   at: number;
   data: Object;
+  eventId?: string;
+  seq?: number;
+}
+
+interface EventCursorParams {
+  lastSeq: number;
 }
 
 export class GatewayClient {
@@ -77,6 +83,9 @@ export class GatewayClient {
   private pending: Map<string, Pending> = new Map();
   private readyResolve: (() => void) | null = null;
   private readyReject: ((err: Error) => void) | null = null;
+  private lastEventSeq: number = 0;
+  private pendingAckSeq: number = 0;
+  private ackTimer: number = -1;
 
   /** 状态变化/告警推送回调（HomePage 订阅后实时刷新） */
   public onEvent: ((event: string, data: Object) => void) | null = null;
@@ -118,6 +127,8 @@ export class GatewayClient {
   /** 连接并完成密钥协商；成功后所有报文均为密文 */
   connect(url: string): Promise<void> {
     return new Promise<void>((resolve, reject) => {
+      this.lastEventSeq = 0;
+      this.pendingAckSeq = 0;
       this.readyResolve = resolve;
       this.readyReject = reject;
 
@@ -208,6 +219,25 @@ export class GatewayClient {
 
     if (envelope.kind === 'evt') {
       const evt: PushEvent = JSON.parse(bodyText) as PushEvent;
+      const seq: number = typeof evt.seq === 'number' ? evt.seq : 0;
+      if (seq > 0 && evt.event !== 'state.snapshot') {
+        if (seq <= this.lastEventSeq) return; // 幂等：重复推送直接丢弃
+        if (this.lastEventSeq > 0 && seq !== this.lastEventSeq + 1) {
+          // 序号缺口：不应用乱序事件，要求网关补发快照。
+          const resyncParams: EventCursorParams = { lastSeq: this.lastEventSeq };
+          this.request<Object>('event.resync', resyncParams).catch(() => {});
+          return;
+        }
+        this.lastEventSeq = seq;
+        this.scheduleAck(seq);
+      } else if (evt.event === 'state.snapshot') {
+        // 快照可以跨过缺口，重置游标后继续。
+        if (seq > 0) {
+          this.lastEventSeq = seq;
+          this.scheduleAck(seq);
+        }
+      }
+
       this.onEvent?.(evt.event, evt.data);
       for (const listener of this.eventListeners) {
         try {
@@ -461,11 +491,29 @@ export class GatewayClient {
     return res.ok;
   }
 
+  private scheduleAck(seq: number): void {
+    this.pendingAckSeq = seq;
+    if (this.ackTimer >= 0) return;
+    this.ackTimer = setTimeout(() => {
+      this.ackTimer = -1;
+      const lastSeq: number = this.pendingAckSeq;
+      if (lastSeq <= 0) return;
+      const ackParams: EventCursorParams = { lastSeq: lastSeq };
+      this.request<Object>('event.ack', ackParams).catch(() => {});
+    }, 150);
+  }
+
   close(): void {
     this.ws?.close({ code: 1000, reason: 'bye' });
     this.ws = null;
     this.key = null;
     this.token = '';
+    if (this.ackTimer >= 0) {
+      clearTimeout(this.ackTimer);
+      this.ackTimer = -1;
+    }
+    this.lastEventSeq = 0;
+    this.pendingAckSeq = 0;
   }
 }
 

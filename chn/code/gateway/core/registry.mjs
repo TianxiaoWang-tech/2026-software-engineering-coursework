@@ -185,7 +185,12 @@ export class Registry {
     device.onlineAt = this.now();
     if (!device.online) {
       device.online = true;
-      this.bus.emit('availability', { deviceId, online: true });
+      this.bus.emit('availability', {
+        deviceId,
+        online: true,
+        revision: device.stateRevision ?? 0,
+        updatedAt: device.updatedAt ?? device.onlineAt,
+      });
     }
 
     if (changes.length > 0) {
@@ -265,8 +270,23 @@ export class Registry {
     const changed = d.online !== online;
     d.online = online;
     d.onlineAt = this.now();
-    if (!changed) return;
-    this.bus.emit('availability', { deviceId, online });
+    if (!changed) {
+      // 心跳携带状态版本，供中心网关判断是否需要补偿读。
+      this.bus.emit('heartbeat', {
+        deviceId,
+        online,
+        revision: d.stateRevision ?? 0,
+        updatedAt: d.updatedAt ?? d.onlineAt,
+        at: this.now(),
+      });
+      return;
+    }
+    this.bus.emit('availability', {
+      deviceId,
+      online,
+      revision: d.stateRevision ?? 0,
+      updatedAt: d.updatedAt ?? d.onlineAt,
+    });
     this.logger?.debug(`device ${deviceId} ${online ? 'online' : 'offline'}`);
   }
 
@@ -286,6 +306,11 @@ export class Registry {
   /** 实体是否陈旧（FR-3.1 / FR-3.7 数据新鲜度） */
   isStale(entity) {
     return this.now() - entity.updatedAt > (entity.staleAfterMs ?? this.staleMs);
+  }
+
+  isDeviceStale(deviceId) {
+    const device = this.getDevice(deviceId);
+    return this.now() - (device.updatedAt ?? device.createdAt) > this.staleMs;
   }
 
   /** 首屏所需的整体快照（对应 device.list 返回） */

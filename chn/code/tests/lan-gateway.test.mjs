@@ -74,6 +74,12 @@ test('lan: 添加模拟网关、导入设备、控制与移除', async () => {
     assert.equal(app.registry.hasDevice('sim-ac-1'), false);
     assert.equal(app.registry.hasDevice('sim-light-1'), true);
 
+    app.registry.staleMs = -1;
+    const repairsBefore = app.metrics.readRepairs;
+    app.readRepair();
+    await delay(120);
+    assert.ok(app.metrics.readRepairs > repairsBefore);
+
     const removed = await api.call({ method: 'gateway.remove', token, params: { gatewayId: added.data.gateway.id } });
     assert.equal(removed.ok, true);
     assert.equal(app.registry.hasDevice('sim-light-1'), false);

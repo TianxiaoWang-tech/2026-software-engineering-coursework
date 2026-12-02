@@ -262,8 +262,8 @@ App 订阅的是网关，网关订阅设备。事件链路本身是通的，`sta
 ## 3. 重检结果
 
 ```text
-tests 75
-pass 75
+tests 77
+pass 77
 fail 0
 ```
 
