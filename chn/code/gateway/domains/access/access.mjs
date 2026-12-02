@@ -31,7 +31,10 @@ export class AccessService {
     this.lockTimers = new Map();
     this.ajarTimers = new Map();
 
-    this.unsubscribers = [bus.on('state_changed', (evt) => this.onStateChanged(evt.data))];
+    this.unsubscribers = [
+      bus.on('state_changed', (evt) => this.onStateChanged(evt.data)),
+      bus.on('automation_fired', (evt) => this.onAutomationFired(evt.data)),
+    ];
   }
 
   stop() {
@@ -90,6 +93,24 @@ export class AccessService {
     this.logger?.info(`auto lock ${deviceId}: ${r.ok ? 'ok' : r.message}`);
     this.bus.emit('door_locked', { deviceId, automatic: true, ok: r.ok });
     return r;
+  }
+
+  /** 自动化开门也写入开锁记录，避免“门开了但记录里没有”。 */
+  onAutomationFired(record) {
+    const actions = record?.actions ?? [];
+    const results = record?.results ?? [];
+    for (let i = 0; i < results.length; i += 1) {
+      const action = actions[i];
+      const result = results[i];
+      if (!action || !result?.ok) continue;
+      if (action.capability !== 'lock' || action.value !== true) continue;
+      this.record(
+        `automation:${record.automationId}`,
+        'automation',
+        'success',
+        `自动化「${record.name ?? record.automationId}」开门`,
+      );
+    }
   }
 
   record(userId, method, result, note) {

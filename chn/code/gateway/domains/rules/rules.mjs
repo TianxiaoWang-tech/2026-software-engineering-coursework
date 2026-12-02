@@ -184,8 +184,17 @@ export class AutomationEngine {
     }
 
     automation.lastFiredAt = now;
-    const results = await this.control.controlMany(automation.actions ?? [], `automation:${automation.id}`);
-    const record = { automationId: automation.id, name: automation.name, reason, at: now, results, ok: results.every((r) => r.ok) };
+    const actions = automation.actions ?? [];
+    const results = await this.control.controlMany(actions, `automation:${automation.id}`);
+    const record = {
+      automationId: automation.id,
+      name: automation.name,
+      reason,
+      at: now,
+      actions,
+      results,
+      ok: results.every((r) => r.ok),
+    };
     this.executions.push(record);
     this.bus.emit('automation_fired', record);
     return record;

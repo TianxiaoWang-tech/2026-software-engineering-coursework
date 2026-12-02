@@ -12,6 +12,38 @@ import { createLogger } from '../gateway/core/log.mjs';
 const silent = createLogger({ level: 'silent' });
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
+test('automation: 自动化开门会写入开锁记录', async () => {
+  const app = new GatewayApp({ logger: silent });
+  await app.start({ withMqtt: false });
+  const api = new ApiService({ app });
+  try {
+    const login = await api.call({ method: 'auth.login', params: { name: 'admin', password: 'admin12345' } });
+    const token = login.data.token;
+    await api.call({
+      method: 'automation.save',
+      token,
+      params: {
+        automation: {
+          id: 'auto-lock-log-test',
+          name: '自动迎宾',
+          trigger: { kind: 'manual' },
+          conditions: [],
+          actions: [{ deviceId: 'sim-lock-front', capability: 'lock', value: true }],
+          enabled: true,
+        },
+      },
+    });
+    const run = await api.call({ method: 'automation.run', token, params: { automationId: 'auto-lock-log-test' } });
+    assert.equal(run.ok, true);
+
+    const log = app.access.listLogs().find((item) => item.method === 'automation');
+    assert.ok(log);
+    assert.match(log.note, /自动迎宾/);
+  } finally {
+    await app.stop();
+  }
+});
+
 test('automation: 可按 id 修改已有自动化', async () => {
   const app = new GatewayApp({ logger: silent });
   await app.start({ withMqtt: false });

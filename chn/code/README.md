@@ -58,7 +58,7 @@ node scripts/test-all.mjs
 │
 ├── simulators/                    # 设备仿真器（MQTT 灯/温湿度/空调）
 ├── scripts/                       # test-all.mjs、demo.mjs
-├── tests/                         # 74 项自动化用例
+├── tests/                         # 75 项自动化用例
 ├── docs/                          # 设计/手册/测试报告/PPT 大纲/视频脚本
 ├── prompts/                       # AI 提示词记录（A/B/C/D 各自独占）
 ├── 01~04 *.md                     # 需求与协作文档
@@ -120,7 +120,7 @@ node scripts/test-all.mjs
 | 项 | 状态 |
 |---|---|
 | 网关全链路（12 设备 / 3 品牌 / 4 中心） | ✅ 可运行 |
-| 自动化测试 | ✅ 74/74 |
+| 自动化测试 | ✅ 75/75 |
 | ArkTS 客户端 | ✅ 已编译成 HAP，并在官方模拟器（API 26）上跑通登录→四中心全链路 |
 | 普通用户端 | ✅ `MemberHomePage`：设备 / 自动化 / 我的，含权限说明与退出登录 |
 | 自动化详情 | ✅ `AdminAutomationDetailPage`：详情、修改触发方式/动作/启用状态/普通用户 ACL |
