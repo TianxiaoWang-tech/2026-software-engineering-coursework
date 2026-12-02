@@ -294,12 +294,20 @@ export class GatewayWsServer extends EventEmitter {
         if (deviceId && !this.app.permissions.canReadDevice(role, deviceId)) return;
       } else if (event.type === 'scene_executed') {
         if (!this.app.permissions.canRunScene(role, data.sceneId)) return;
+      } else if (event.type === 'access_logged') {
+        if (data.deviceId && !this.app.permissions.canReadDevice(role, data.deviceId)) return;
       }
-      const name = { state_changed: 'state.changed', availability: 'device.availability', alarm: 'alarm.push', scene_executed: 'scene.executed' }[event.type];
+      const name = {
+        state_changed: 'state.changed',
+        availability: 'device.availability',
+        alarm: 'alarm.push',
+        scene_executed: 'scene.executed',
+        access_logged: 'access.logged',
+      }[event.type];
       if (!name) return;
       this.sendEnvelope(conn, `evt_${Date.now()}`, { event: name, at: event.at, data }, 'evt');
     };
-    const offs = ['state_changed', 'availability', 'alarm', 'scene_executed'].map((t) => bus.on(t, forward));
+    const offs = ['state_changed', 'availability', 'alarm', 'scene_executed', 'access_logged'].map((t) => bus.on(t, forward));
     conn.unsubscribe = () => offs.forEach((off) => off());
   }
 

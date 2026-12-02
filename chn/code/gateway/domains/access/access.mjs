@@ -59,24 +59,24 @@ export class AccessService {
 
     // 权限：访客不可开门（FR-7.2）
     if (role === 'guest') {
-      this.record(userId, method, 'failure', '访客无开门权限');
+      this.record(userId, method, 'failure', '访客无开门权限', deviceId);
       throw new AppError('访客无开门权限', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
     }
 
     // 二次确认（FR-4.1）
     if (confirm !== this.config.pin) {
-      this.record(userId, method, 'failure', '二次确认口令错误');
+      this.record(userId, method, 'failure', '二次确认口令错误', deviceId);
       this.bus.emit('door_denied', { deviceId, userId, reason: 'bad_confirm' });
       throw new AppError('二次确认口令错误', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
     }
 
     const result = await this.control.control({ deviceId, capability: 'lock', value: true, actor: userId });
     if (!result.ok) {
-      this.record(userId, method, 'failure', result.message ?? '下发失败');
+      this.record(userId, method, 'failure', result.message ?? '下发失败', deviceId);
       return { ...result, logId: null };
     }
 
-    const entry = this.record(userId, method, 'success', '远程开门');
+    const entry = this.record(userId, method, 'success', '远程开门', deviceId);
     this.bus.emit('door_opened', { deviceId, userId, logId: entry.id });
 
     // 自动上锁（FR-4.5）
@@ -109,20 +109,24 @@ export class AccessService {
         'automation',
         'success',
         `自动化「${record.name ?? record.automationId}」开门`,
+        action.deviceId,
       );
     }
   }
 
-  record(userId, method, result, note) {
+  record(userId, method, result, note, deviceId = null) {
     const entry = {
       id: randomId('al_'),
       userId,
       method,
       result,
       note,
+      deviceId,
       at: this.now(),
     };
     this.logs.push(entry);
+    // 网关作为唯一数据源，把新增记录推送给订阅的客户端。
+    this.bus.emit('access_logged', entry);
     return entry;
   }
 
