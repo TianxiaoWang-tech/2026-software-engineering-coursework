@@ -120,7 +120,7 @@ export class ApiService {
 
     if (ADMIN_ONLY.has(method)) {
       this.app.sessions.requireRole(session, 'admin');
-    } else if (!READ_ONLY.has(method) && method !== 'auth.login') {
+    } else if (!READ_ONLY.has(method) && method !== 'auth.login' && method !== 'auth.logout') {
       this.app.sessions.requireRole(session, 'member');
     }
 

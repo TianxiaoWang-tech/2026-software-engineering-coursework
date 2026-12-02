@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { GatewayApp } from './app.mjs';
 import { ApiService } from './services/api.mjs';
 import { GatewayWsServer, loadTlsConfig } from './services/ws.mjs';
+import { createLocalPanel } from './services/panel.mjs';
 import { MqttBroker } from './drivers/mqtt/broker.mjs';
 import { loadMqttOptions, mqttEndpoint } from './drivers/mqtt/options.mjs';
 import { createLogger } from './core/log.mjs';
@@ -36,6 +37,12 @@ function parseArgs(argv) {
     switch (a) {
       case '--port':
         args.port = Number(argv[++i]);
+        break;
+      case '--panel-port':
+        args.panelPort = Number(argv[++i]);
+        if (!Number.isInteger(args.panelPort) || args.panelPort < 0 || args.panelPort > 65535) {
+          throw new Error('本地面板端口无效');
+        }
         break;
       case '--host':
         args.host = argv[++i];
@@ -91,6 +98,7 @@ function parseArgs(argv) {
         console.log('       [--mqtt] [--broker] [--broker-port 1883] [--log info] [--state <file>] [--no-persist] [--no-sim]');
         console.log('       [--data-dir <dir>] [--tls-key <PEM> --tls-cert <PEM>]');
         console.log('       [--mqtt-host <host>] [--mqtt-port <port>] [--mqtt-tls] [--mqtt-ca <PEM>]');
+        console.log('       [--panel-port <port>]  在 127.0.0.1 启用本地面板');
         process.exit(0);
         break;
       default:
@@ -150,6 +158,8 @@ async function main() {
   const api = new ApiService({ app });
   const ws = new GatewayWsServer({ api, app, logger: logger.child('ws'), host: args.host, port: args.port, tls });
   const info = await ws.listen();
+  const panel = args.panelPort === undefined ? null : createLocalPanel({ api, port: args.panelPort });
+  const panelUrl = await panel?.listen();
 
   console.log('');
   console.log('  家居设备控制系统 · OpenHarmony 网关');
@@ -157,6 +167,7 @@ async function main() {
   const host = info.host.includes(':') ? `[${info.host}]` : info.host;
   console.log(`  WebSocket : ${info.secure ? 'wss' : 'ws'}://${host}:${info.port}`);
   if (mqtt) console.log(`  MQTT      : ${mqttEndpoint(mqtt)}`);
+  if (panelUrl) console.log(`  本地面板  : ${panelUrl}`);
   console.log(info.secure ? '  账户      : 参照部署配置' : '  演示账户  : admin / member / guest');
   console.log('  状态文件  :', args.state ?? '(已关闭持久化)');
   console.log('  契约指纹  :', app.keystore?.fingerprint);
@@ -164,6 +175,7 @@ async function main() {
 
   const shutdown = async (signal) => {
     logger.info(`收到 ${signal}，正在关闭…`);
+    await panel?.close();
     await ws.close();
     await app.stop();
     await broker?.close();
