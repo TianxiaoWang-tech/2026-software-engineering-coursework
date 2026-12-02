@@ -21,15 +21,30 @@
     </form>
     <p id="status" role="status"></p>
     <div id="workspace" hidden>
-      <div class="summary"><h2>设备</h2><span id="count"></span></div>
+      <div class="summary">
+        <h2>设备</h2>
+        <div class="summary-status"><span id="count"></span><span id="connection" role="status" data-state="loading">正在连接网关</span></div>
+      </div>
+      <p id="stale" hidden>正在尝试恢复连接。当前显示上次读取的状态。</p>
+      <div class="filters">
+        <div id="categories" aria-label="设备类别" role="group">
+          <button type="button" data-filter="" aria-pressed="true">全部设备</button>
+          <button type="button" data-filter="light" aria-pressed="false">照明</button>
+          <button type="button" data-filter="sensor" aria-pressed="false">传感器</button>
+          <button type="button" data-filter="ac" aria-pressed="false">空调</button>
+          <button type="button" data-filter="lock" aria-pressed="false">门禁</button>
+        </div>
+        <label>房间 <select id="area"><option value="">全部房间</option></select></label>
+      </div>
       <div id="devices" class="device-grid"></div>
+      <p id="empty" hidden></p>
       <section id="routines" hidden>
         <h2>场景与自动化</h2>
         <div id="routine-list"></div>
       </section>
     </div>
   </main>
-  <dialog id="unlock">
+  <dialog id="unlock" aria-labelledby="unlock-title">
     <form method="dialog">
       <h2 id="unlock-title">门禁二次确认</h2>
       <label>开锁 PIN <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" autocomplete="off" required></label>

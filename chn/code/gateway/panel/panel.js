@@ -5,6 +5,11 @@ const status = document.querySelector('#status');
 const deviceGrid = document.querySelector('#devices');
 const routineList = document.querySelector('#routine-list');
 const unlock = document.querySelector('#unlock');
+const connection = document.querySelector('#connection');
+const stale = document.querySelector('#stale');
+const empty = document.querySelector('#empty');
+const areaSelect = document.querySelector('#area');
+const categoryButtons = [...document.querySelectorAll('#categories button')];
 const labels = {
   switch: '电源', brightness: '亮度', color_temp: '色温', hvac_mode: '模式',
   target_temp: '设定温度', fan_speed: '风速', swing: '摆风',
@@ -18,10 +23,18 @@ const modes = { auto: '自动', cool: '制冷', heat: '制热', dry: '除湿', f
 
 let token = '';
 let role = '';
-let snapshot = '';
+let devicesSnapshot = null;
+let routinesKey = '';
+let areasKey = '';
+const cards = new Map();
+let categoryFilter = '';
+let areaFilter = '';
 let refreshing = false;
 let pending = false;
+let actionVersion = 0;
 let lockId = '';
+
+class ConnectionError extends Error {}
 
 function hint(message, error = false) {
   status.textContent = message;
@@ -32,8 +45,19 @@ async function call(method, params = {}) {
   const current = token;
   const headers = { 'content-type': 'application/json' };
   if (current) headers.authorization = `Bearer ${current}`;
-  const response = await fetch('/api', { method: 'POST', headers, body: JSON.stringify({ method, params }) });
-  const result = await response.json();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  let result;
+  try {
+    const response = await fetch('/api', {
+      method: 'POST', headers, body: JSON.stringify({ method, params }), signal: controller.signal,
+    });
+    result = await response.json();
+  } catch {
+    throw new ConnectionError('无法连接本地网关');
+  } finally {
+    clearTimeout(timer);
+  }
   if (!result.ok) {
     if (result.code === 'UNAUTHORIZED' && current && current === token) signOut('会话已失效，请重新登录');
     throw new Error(result.message);
@@ -41,17 +65,43 @@ async function call(method, params = {}) {
   return result.data;
 }
 
+function syncInteractivity() {
+  const locked = pending || connection.dataset.state !== 'online';
+  for (const group of [deviceGrid, routineList]) {
+    group.inert = locked;
+    group.setAttribute('aria-disabled', String(locked));
+  }
+}
+
+function setConnection(state) {
+  if (connection.dataset.state !== state) {
+    connection.dataset.state = state;
+    connection.textContent = { loading: '正在连接网关', online: '网关已连接', offline: '网关已断开' }[state];
+  }
+  stale.hidden = state !== 'offline';
+  if (state === 'offline' && unlock.open) unlock.close('cancel');
+  syncInteractivity();
+}
+
 function signOut(message = '') {
   token = '';
   role = '';
   lockId = '';
   if (unlock.open) unlock.close();
-  snapshot = '';
+  devicesSnapshot = null;
+  routinesKey = '';
+  areasKey = '';
+  cards.clear();
+  categoryFilter = '';
+  areaFilter = '';
+  for (const item of categoryButtons) item.setAttribute('aria-pressed', String(item.dataset.filter === ''));
+  fillAreas([]);
   deviceGrid.replaceChildren();
   routineList.replaceChildren();
   workspace.hidden = true;
   session.hidden = true;
   login.hidden = false;
+  setConnection('loading');
   hint(message);
 }
 
@@ -80,8 +130,10 @@ function displayValue(kind, value) {
 }
 
 async function act(method, params) {
-  if (pending || !token) return;
+  if (pending || !token || connection.dataset.state !== 'online') return;
   pending = true;
+  actionVersion += 1;
+  syncInteractivity();
   const current = token;
   hint('执行中…');
   try {
@@ -89,15 +141,44 @@ async function act(method, params) {
     if (current !== token) return;
     if (data?.ok === false || data?.results?.some(result => result.ok === false)) {
       hint(data?.message ?? '部分操作失败，请检查设备状态', true);
+    } else if (method === 'control.set' || method === 'access.open') {
+      hint('已收到回执，正在读取设备状态…');
+      const confirmed = await confirmState(method, params, current);
+      if (current === token) {
+        hint(confirmed ? '状态已确认' : '已收到回执，设备状态尚未确认', !confirmed);
+      }
     } else {
       hint('已收到回执');
     }
   } catch (err) {
-    if (current === token) hint(err.message, true);
+    if (current === token) {
+      if (err instanceof ConnectionError) {
+        setConnection('offline');
+        hint('连接中断，操作结果尚未确认', true);
+      } else {
+        hint(err.message, true);
+      }
+    }
   } finally {
     pending = false;
-    if (current === token) await refresh(true);
+    syncInteractivity();
+    if (current === token) await refresh();
   }
+}
+
+async function confirmState(method, params, current) {
+  const capability = method === 'access.open' ? 'lock_state' : params.capability;
+  const target = method === 'access.open' ? 'unlocked' : params.value;
+  for (let attempt = 0; attempt < 5 && current === token; attempt += 1) {
+    if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 180));
+    if (current !== token) return false;
+    const snapshot = await call('device.list');
+    if (current !== token) return false;
+    updateDevices(snapshot);
+    if (snapshot.devices.some(device => device.id === params.deviceId && device.online)
+      && snapshot.states[params.deviceId]?.[capability] === target) return true;
+  }
+  return false;
 }
 
 function controlFor(device, cap, value) {
@@ -131,38 +212,93 @@ function controlFor(device, cap, value) {
   return label;
 }
 
-function renderDevices({ devices, areas, states }) {
-  const room = new Map(areas.map(area => [area.id, area.name]));
-  document.querySelector('#count').textContent = `${devices.length} 台 · ${devices.filter(device => device.online).length} 台在线`;
-  const cards = devices.map(device => {
-    const card = element('article');
-    const values = states[device.id] ?? {};
-    const kind = categories[device.category] ?? device.category;
-    card.append(element('h3', device.name), element('p', `${room.get(device.areaId) ?? '未分配'} · ${kind} · ${device.online ? '在线' : '离线'}`, 'meta'));
-    const details = Object.entries(values).filter(([key]) => labels[key])
-      .map(([key, value]) => `${labels[key]} ${displayValue(key, value)}`);
-    if (details.length) card.append(element('p', details.join(' · ')));
+function deviceCard(device, roomName, values) {
+  const card = element('article');
+  const kind = categories[device.category] ?? device.category;
+  const heading = element('div', '', 'device-heading');
+  const availability = element('span', device.online ? '在线' : '离线', 'device-state');
+  availability.dataset.state = device.online ? 'online' : 'offline';
+  heading.append(element('h3', device.name), availability);
+  card.append(heading, element('p', `${roomName} · ${kind}`, 'meta'));
+  const details = Object.entries(values).filter(([key]) => labels[key])
+    .map(([key, value]) => `${labels[key]} ${displayValue(key, value)}`);
+  if (details.length) card.append(element('p', details.join(' · ')));
 
-    const controls = element('div', '', 'controls');
-    const writable = device.capabilities.filter(cap => cap.writable && cap.allowed !== false);
-    if (role !== 'guest' && device.online) {
-      if (device.category === 'lock' && writable.some(cap => cap.kind === 'lock')) {
-        controls.append(button('开锁', () => {
-          lockId = device.id;
-          unlock.returnValue = '';
-          unlock.querySelector('input').value = '';
-          unlock.showModal();
-        }));
-      } else if (device.category !== 'lock') {
-        for (const cap of writable.filter(cap => labels[cap.kind])) {
-          controls.append(controlFor(device, cap, values[cap.kind]));
-        }
+  const controls = element('div', '', 'controls');
+  const writable = device.capabilities.filter(cap => cap.writable && cap.allowed !== false);
+  if (role !== 'guest' && device.online) {
+    if (device.category === 'lock' && writable.some(cap => cap.kind === 'lock')) {
+      controls.append(button('开锁', () => {
+        if (pending || connection.dataset.state !== 'online') return;
+        lockId = device.id;
+        document.querySelector('#unlock-title').textContent = `${device.name} · 二次确认`;
+        unlock.returnValue = '';
+        unlock.querySelector('input').value = '';
+        unlock.showModal();
+      }));
+    } else if (device.category !== 'lock') {
+      for (const cap of writable.filter(cap => labels[cap.kind])) {
+        controls.append(controlFor(device, cap, values[cap.kind]));
       }
     }
-    card.append(controls);
-    return card;
-  });
-  deviceGrid.replaceChildren(...(cards.length ? cards : [element('p', '当前账号没有可见设备')]));
+  }
+  card.append(controls);
+  return card;
+}
+
+function fillAreas(areas) {
+  const options = [new Option('全部房间', ''), ...areas.map(area => new Option(area.name, area.id))];
+  areaSelect.replaceChildren(...options);
+  if (![...areaSelect.options].some(option => option.value === areaFilter)) areaFilter = '';
+  areaSelect.value = areaFilter;
+}
+
+function updateDevices(snapshot) {
+  devicesSnapshot = snapshot;
+  const nextAreas = JSON.stringify(snapshot.areas);
+  if (nextAreas !== areasKey) {
+    areasKey = nextAreas;
+    fillAreas(snapshot.areas);
+  }
+  renderDevices();
+}
+
+function renderDevices() {
+  if (!devicesSnapshot) return;
+  const { devices, areas, states } = devicesSnapshot;
+  const room = new Map(areas.map(area => [area.id, area.name]));
+  const ids = new Set(devices.map(device => device.id));
+  for (const [id, card] of cards) {
+    if (ids.has(id)) continue;
+    card.node.remove();
+    cards.delete(id);
+  }
+  let visibleCount = 0;
+  let onlineCount = 0;
+  for (const device of devices) {
+    const roomName = room.get(device.areaId) ?? '未分配';
+    const values = states[device.id] ?? {};
+    const permissions = JSON.stringify([role, device.online, device.capabilities]);
+    const key = JSON.stringify([device.name, roomName, device.category, values, permissions]);
+    let card = cards.get(device.id);
+    const editing = card?.permissions === permissions && card.node.contains(document.activeElement)
+      && document.activeElement.matches('.controls input, .controls select');
+    if (card?.key !== key && !editing) {
+      const node = deviceCard(device, roomName, values);
+      if (card) card.node.replaceWith(node);
+      else deviceGrid.append(node);
+      card = { node, key, permissions };
+      cards.set(device.id, card);
+    }
+    const visible = (!categoryFilter || categoryFilter === device.category) && (!areaFilter || areaFilter === device.areaId);
+    card.node.hidden = !visible;
+    if (!visible) continue;
+    visibleCount += 1;
+    if (device.online) onlineCount += 1;
+  }
+  document.querySelector('#count').textContent = `${visibleCount} 台 · ${onlineCount} 台在线`;
+  empty.hidden = visibleCount > 0;
+  empty.textContent = devices.length === 0 ? '当前账号没有可见设备' : '当前筛选条件下没有设备';
 }
 
 function renderRoutines(scenes, automations) {
@@ -179,30 +315,44 @@ function renderRoutines(scenes, automations) {
   document.querySelector('#routines').hidden = buttons.length === 0;
 }
 
-async function refresh(force = false) {
-  if (!token || refreshing || pending || unlock.open) return;
-  if (!force && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+async function refresh() {
+  if (!token || refreshing || pending) return;
   const current = token;
+  const version = actionVersion;
   refreshing = true;
   try {
     const [devices, scenes, automations] = await Promise.all([
       call('device.list'), call('scene.list'), call('automation.list'),
     ]);
-    if (current !== token) return;
-    const next = JSON.stringify([devices, scenes, automations]);
-    if (!force && next === snapshot) return;
-    snapshot = next;
-    renderDevices(devices);
-    renderRoutines(scenes.scenes, automations.automations);
+    if (current !== token || version !== actionVersion) return;
+    updateDevices(devices);
+    const next = JSON.stringify([scenes, automations]);
+    if (next !== routinesKey) {
+      routinesKey = next;
+      renderRoutines(scenes.scenes, automations.automations);
+    }
+    setConnection('online');
   } catch (err) {
-    if (current !== token) return;
-    snapshot = '';
-    for (const control of workspace.querySelectorAll('button, input, select')) control.disabled = true;
-    hint(err.message, true);
+    if (current !== token || version !== actionVersion) return;
+    if (err instanceof ConnectionError) setConnection('offline');
+    else hint(err.message, true);
   } finally {
     refreshing = false;
   }
 }
+
+for (const item of categoryButtons) {
+  item.addEventListener('click', () => {
+    categoryFilter = item.dataset.filter;
+    for (const peer of categoryButtons) peer.setAttribute('aria-pressed', String(peer === item));
+    renderDevices();
+  });
+}
+
+areaSelect.addEventListener('change', () => {
+  areaFilter = areaSelect.value;
+  renderDevices();
+});
 
 login.addEventListener('submit', async event => {
   event.preventDefault();
@@ -219,7 +369,7 @@ login.addEventListener('submit', async event => {
     session.hidden = false;
     workspace.hidden = false;
     hint('');
-    await refresh(true);
+    await refresh();
   } catch (err) {
     login.elements.password.value = '';
     hint(err.message, true);
