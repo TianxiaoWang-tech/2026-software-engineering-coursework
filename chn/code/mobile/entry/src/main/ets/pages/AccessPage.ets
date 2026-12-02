@@ -16,22 +16,51 @@ struct AccessPage {
   @State logs: AccessLog[] = [];
   @State busy: boolean = false;
   @State confirmShow: boolean = false;
+  private refreshing: boolean = false;
+  private pollTimer: number = -1;
+  private accessEventHandler: (event: string, data: Object) => void =
+    (event: string, data: Object): void => {
+      this.refresh();
+    };
 
   aboutToAppear(): void {
+    gateway.addEventListener(this.accessEventHandler);
+    this.refresh();
+    // 自动上锁/门磁变化既走网关事件，也保留 2 秒轮询兜底。
+    this.pollTimer = setInterval(() => this.refresh(), 2000);
+  }
+
+  aboutToDisappear(): void {
+    gateway.removeEventListener(this.accessEventHandler);
+    if (this.pollTimer >= 0) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+  }
+
+  onPageShow(): void {
     this.refresh();
   }
 
   async refresh(): Promise<void> {
-    const data = (await gateway.loadDevices()) as DeviceListResult;
-    if (!data) return;
-    const locks = data.devices.filter((d) => d.category === 'lock');
-    if (locks.length > 0) {
-      this.lock = locks[0];
-      this.state = data.states[locks[0].id] ?? {};
+    if (this.refreshing) return;
+    this.refreshing = true;
+    try {
+      const data = (await gateway.loadDevices()) as DeviceListResult;
+      if (!data) return;
+      const locks = data.devices.filter((d) => d.category === 'lock');
+      if (locks.length > 0) {
+        this.lock = locks[0];
+        this.state = data.states[locks[0].id] ?? {};
+      }
+      const logParams: AccessLogsParams = { limit: 10 };
+      const res = await gateway.request<Record<string, Object>>('access.logs', logParams);
+      if (res.ok && res.data) this.logs = res.data['logs'] as AccessLog[];
+    } catch (e) {
+      // 断线时保留旧状态，轮询会继续重试
+    } finally {
+      this.refreshing = false;
     }
-    const logParams: AccessLogsParams = { limit: 10 };
-    const res = await gateway.request<Record<string, Object>>('access.logs', logParams);
-    if (res.ok && res.data) this.logs = res.data['logs'] as AccessLog[];
   }
 
   private canOpen(): boolean {

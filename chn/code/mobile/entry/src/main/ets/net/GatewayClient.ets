@@ -78,6 +78,16 @@ export class GatewayClient {
 
   /** 状态变化/告警推送回调（HomePage 订阅后实时刷新） */
   public onEvent: ((event: string, data: Object) => void) | null = null;
+  private eventListeners: Array<(event: string, data: Object) => void> = [];
+
+  addEventListener(listener: (event: string, data: Object) => void): void {
+    if (this.eventListeners.indexOf(listener) < 0) this.eventListeners.push(listener);
+  }
+
+  removeEventListener(listener: (event: string, data: Object) => void): void {
+    const index: number = this.eventListeners.indexOf(listener);
+    if (index >= 0) this.eventListeners.splice(index, 1);
+  }
 
   get isReady(): boolean {
     return this.key !== null;
@@ -197,6 +207,13 @@ export class GatewayClient {
     if (envelope.kind === 'evt') {
       const evt: PushEvent = JSON.parse(bodyText) as PushEvent;
       this.onEvent?.(evt.event, evt.data);
+      for (const listener of this.eventListeners) {
+        try {
+          listener(evt.event, evt.data);
+        } catch (e) {
+          console.error('[GW] 事件处理失败: ' + (e as Error).message);
+        }
+      }
       return;
     }
 

@@ -41,6 +41,12 @@ struct MemberHomePage {
   @State oldPassword: string = '';
   @State newPassword: string = '';
   @State showPassword: boolean = false;
+  @State loadingDevices: boolean = true;
+  private loadAttempt: number = 0;
+  private memberEventHandler: (event: string, data: Object) => void =
+    (event: string, data: Object): void => {
+      this.refreshDevices();
+    };
   private centers: MemberCenterCard[] = [
     { title: '照明中心', desc: '开关 · 调光 · 色温', page: 'pages/LightingPage', color: '#FFB74D' },
     { title: '温湿度 / 空调', desc: '温度 · 湿度 · 空调', page: 'pages/ClimatePage', color: '#4FC3F7' },
@@ -49,9 +55,13 @@ struct MemberHomePage {
   ];
 
   aboutToAppear(): void {
-    gateway.onEvent = () => this.refreshDevices();
+    gateway.addEventListener(this.memberEventHandler);
     this.refreshDevices();
     this.refreshAutomation();
+  }
+
+  aboutToDisappear(): void {
+    gateway.removeEventListener(this.memberEventHandler);
   }
 
   onPageShow(): void {
@@ -60,16 +70,31 @@ struct MemberHomePage {
     this.refreshAutomation();
   }
 
+  private scheduleDeviceRetry(): void {
+    if (this.devices.length > 0 || this.loadAttempt >= 4) {
+      this.loadingDevices = false;
+      return;
+    }
+    this.loadAttempt += 1;
+    setTimeout(() => this.refreshDevices(), 250 * this.loadAttempt);
+  }
+
   async refreshDevices(): Promise<void> {
     try {
       const data: DeviceListResult | undefined = await gateway.loadDevices();
-      if (!data) return;
+      if (!data) {
+        this.scheduleDeviceRetry();
+        return;
+      }
+      this.loadAttempt = 0;
       this.areas = data.areas;
       this.devices = data.devices;
       this.states = data.states;
       this.online = data.devices.filter((d: DeviceRecord): boolean => d.online).length;
+      this.loadingDevices = false;
     } catch (e) {
-      // 断线保留旧数据
+      // 首次进入时网络可能还没完全就绪，短暂重试。
+      this.scheduleDeviceRetry();
     }
   }
 
@@ -262,7 +287,9 @@ struct MemberHomePage {
             .borderRadius(10)
         }
         .width('100%')
-        Text(`${this.devices.length} 台设备 · ${this.online} 台在线 · 管理员授权可见`)
+        Text(this.loadingDevices && this.devices.length === 0
+          ? '正在加载设备…'
+          : `${this.devices.length} 台设备 · ${this.online} 台在线 · 管理员授权可见`)
           .fontSize(11).fontColor('#D9E3FF').width('100%')
       }
       .padding({ left: 20, right: 20, top: 20, bottom: 18 })
@@ -293,7 +320,8 @@ struct MemberHomePage {
             this.deviceRow(d)
           }, (d: DeviceRecord) => d.id + ':' + d.online.toString() + ':' + (this.hasControl(d) ? '1' : '0'))
           if (this.devices.length === 0) {
-            Text('管理员尚未开放设备').fontSize(13).fontColor('#8A94A6').margin({ top: 30 })
+            Text(this.loadingDevices ? '正在加载设备…' : '管理员尚未开放设备')
+              .fontSize(13).fontColor('#8A94A6').margin({ top: 30 })
           }
         }
         .width('92%')
