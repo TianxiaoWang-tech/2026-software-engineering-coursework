@@ -255,8 +255,7 @@ export class GatewayApp {
     const useMqtt = withMqtt ?? this.config.mqtt.enabled;
     if (useMqtt) {
       const mqtt = new MqttDriver({
-        host: this.config.mqtt.host,
-        port: this.config.mqtt.port,
+        ...this.config.mqtt,
         logger: this.logger.child('mqtt'),
       });
       this.devices.registerDriver(mqtt);
