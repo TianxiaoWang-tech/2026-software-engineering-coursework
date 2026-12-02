@@ -346,6 +346,12 @@ export class GatewayClient {
     return res.ok && res.data ? res.data['acl'] : undefined;
   }
 
+  async resetDeviceAcl(deviceId: string): Promise<DeviceAcl | undefined> {
+    const params: DeviceIdParams = { deviceId: deviceId };
+    const res = await this.request<Record<string, DeviceAcl>>('device.acl.reset', params);
+    return res.ok && res.data ? res.data['acl'] : undefined;
+  }
+
   /* ------------------------------ 管理员：成员 ------------------------------ */
 
   async listMembers(): Promise<MemberRecord[]> {

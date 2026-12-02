@@ -290,6 +290,9 @@ export class GatewayApp {
       }
     }
 
+    // 设备由驱动重新发现后，补齐 ACL 条目并落盘，避免“列表可见但控制无权限”。
+    this.permissions.ensureAllDevices(this.registry.listDevices());
+
     if (Array.isArray(saved?.scenes)) {
       this.scenes.load(saved.scenes);
     } else if (simEnabled) {

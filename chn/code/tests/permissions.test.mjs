@@ -136,6 +136,51 @@ test('acl: 自动化默认对普通用户可见但不可运行，管理员可逐
   }
 });
 
+test('acl: 管理员可一键恢复设备默认权限', async () => {
+  const { app, api } = await makeStack();
+  try {
+    const admin = await login(api, 'admin', 'admin12345');
+    await api.call({
+      method: 'device.acl.set',
+      token: admin,
+      params: { deviceId: 'sim-light-bedroom', visibleToMembers: true, memberControls: ['switch'] },
+    });
+
+    const member = await login(api, 'member', 'member12345');
+    await assert.rejects(
+      () => api.call({
+        method: 'control.set',
+        token: member,
+        params: { deviceId: 'sim-light-bedroom', capability: 'brightness', value: 20 },
+      }),
+      (e) => e.code === 'FORBIDDEN',
+    );
+
+    await assert.rejects(
+      () => api.call({ method: 'device.acl.reset', token: member, params: { deviceId: 'sim-light-bedroom' } }),
+      (e) => e.code === 'FORBIDDEN',
+    );
+
+    const reset = await api.call({ method: 'device.acl.reset', token: admin, params: { deviceId: 'sim-light-bedroom' } });
+    assert.equal(reset.data.acl.visibleToMembers, true);
+    assert.ok(reset.data.acl.memberControls.includes('brightness'));
+    assert.ok(reset.data.acl.memberControls.includes('switch'));
+
+    const list = await api.call({ method: 'device.list', token: member });
+    const bedroom = list.data.devices.find((d) => d.id === 'sim-light-bedroom');
+    assert.equal(bedroom.capabilities.find((c) => c.kind === 'brightness').allowed, true);
+
+    const ok = await api.call({
+      method: 'control.set',
+      token: member,
+      params: { deviceId: 'sim-light-bedroom', capability: 'brightness', value: 20 },
+    });
+    assert.equal(ok.ok, true);
+  } finally {
+    await app.stop();
+  }
+});
+
 test('acl: 普通用户不能修改 ACL，也不能看到被隐藏的设置项', async () => {
   const { app, api } = await makeStack();
   try {

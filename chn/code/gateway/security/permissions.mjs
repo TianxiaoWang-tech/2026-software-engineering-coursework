@@ -60,6 +60,23 @@ export class PermissionService {
     return next;
   }
 
+  /** 恢复设备默认权限：普通用户可见，且可控制所有非 setting 能力。 */
+  resetDeviceAcl(deviceId) {
+    const device = this.registry.getDevice(deviceId);
+    if (!device) {
+      throw new AppError('设备不存在', { code: ErrorCode.NOT_FOUND });
+    }
+    return this.setDeviceAcl(deviceId, {
+      visibleToMembers: true,
+      memberControls: defaultMemberControls(device),
+    });
+  }
+
+  /** 启动后补齐所有设备的 ACL 条目，避免只存在于内存中的默认权限丢失。 */
+  ensureAllDevices(devices) {
+    for (const device of devices ?? []) this.ensureDevice(device);
+  }
+
   forgetDevice(deviceId) {
     this.deviceAcl.delete(deviceId);
   }

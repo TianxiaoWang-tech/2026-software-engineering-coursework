@@ -33,6 +33,7 @@ struct AdminDeviceDetailPage {
   @State editName: string = '';
   @State aclVisible: boolean = true;
   @State aclControls: string[] = [];
+  @State aclLoaded: boolean = false;
   @State showSettings: boolean = false;
   @State busy: boolean = false;
 
@@ -58,6 +59,7 @@ struct AdminDeviceDetailPage {
         this.aclVisible = true;
         this.aclControls = this.controlCapabilities().map((c: CapabilityDescriptor): string => c.kind);
       }
+      this.aclLoaded = true;
     } catch (e) {
       // 保留旧数据
     }
@@ -109,12 +111,27 @@ struct AdminDeviceDetailPage {
   }
 
   async saveAcl(visible: boolean, controls: string[]): Promise<void> {
+    if (!this.aclLoaded) {
+      promptAction.showToast({ message: '权限信息加载中，请稍后' });
+      return;
+    }
     const acl: DeviceAcl | undefined = await gateway.setDeviceAcl(this.deviceId, visible, controls);
     if (acl) {
       this.aclVisible = acl.visibleToMembers;
       this.aclControls = acl.memberControls.slice();
     } else {
       promptAction.showToast({ message: '权限保存失败' });
+    }
+  }
+
+  async resetAcl(): Promise<void> {
+    const acl: DeviceAcl | undefined = await gateway.resetDeviceAcl(this.deviceId);
+    if (acl) {
+      this.aclVisible = acl.visibleToMembers;
+      this.aclControls = acl.memberControls.slice();
+      promptAction.showToast({ message: '已恢复默认权限' });
+    } else {
+      promptAction.showToast({ message: '恢复失败' });
     }
   }
 
@@ -209,6 +226,7 @@ struct AdminDeviceDetailPage {
     Row() {
       Text(cap.label ?? cap.kind).fontSize(14).fontColor('#1F2937').layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: this.isControlAllowed(cap.kind) })
+        .enabled(this.aclLoaded)
         .onChange((isOn: boolean) => this.toggleControl(cap.kind, isOn))
     }
     .width('100%')
@@ -277,6 +295,7 @@ struct AdminDeviceDetailPage {
             Row() {
               Text('普通用户可见').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937').layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.aclVisible })
+                .enabled(this.aclLoaded)
                 .onChange((isOn: boolean) => this.saveAcl(isOn, this.aclControls))
             }
             .width('100%')
@@ -290,6 +309,11 @@ struct AdminDeviceDetailPage {
                 this.controlAclRow(cap)
               }, (cap: CapabilityDescriptor) => cap.kind)
             }
+            Button('恢复默认权限')
+              .width('100%').height(36).margin({ top: 10 })
+              .backgroundColor('#E8EEFC').fontColor(ACCENT).fontSize(13)
+              .enabled(this.aclLoaded)
+              .onClick(() => this.resetAcl())
           }
           .width('100%').padding(16).backgroundColor(CARD).borderRadius(16)
 

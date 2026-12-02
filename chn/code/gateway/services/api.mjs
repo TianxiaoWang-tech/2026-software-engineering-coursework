@@ -33,6 +33,7 @@ const ADMIN_ONLY = new Set([
   'device.rename',
   'device.acl.get',
   'device.acl.set',
+  'device.acl.reset',
   'gateway.list',
   'gateway.add',
   'gateway.remove',
@@ -65,6 +66,7 @@ export class ApiService {
       'device.rename': this.deviceRename,
       'device.acl.get': this.deviceAclGet,
       'device.acl.set': this.deviceAclSet,
+      'device.acl.reset': this.deviceAclReset,
       'gateway.list': this.gatewayList,
       'gateway.add': this.gatewayAdd,
       'gateway.remove': this.gatewayRemove,
@@ -286,6 +288,13 @@ export class ApiService {
   async deviceAclSet({ deviceId, visibleToMembers, memberControls }, session) {
     const acl = this.app.permissions.setDeviceAcl(deviceId, { visibleToMembers, memberControls });
     this.app.recordAudit({ userId: session.userId, action: 'device.acl.set', target: deviceId, result: 'success' });
+    return { acl };
+  }
+
+  async deviceAclReset({ deviceId }, session) {
+    const acl = this.app.permissions.resetDeviceAcl(deviceId);
+    this.app.schedulePersist();
+    this.app.recordAudit({ userId: session.userId, action: 'device.acl.reset', target: deviceId, result: 'success' });
     return { acl };
   }
 
