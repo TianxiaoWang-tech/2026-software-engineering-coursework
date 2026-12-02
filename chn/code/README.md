@@ -18,7 +18,7 @@ node scripts/demo.mjs
 # 2. 启动网关（含内置 MQTT Broker 与仿真家庭）
 node gateway/main.mjs --broker --mqtt
 
-# 3. 跑全部测试（72 项）
+# 3. 跑全部测试（74 项）
 node scripts/test-all.mjs
 ```
 
@@ -58,7 +58,7 @@ node scripts/test-all.mjs
 │
 ├── simulators/                    # 设备仿真器（MQTT 灯/温湿度/空调）
 ├── scripts/                       # test-all.mjs、demo.mjs
-├── tests/                         # 72 项自动化用例
+├── tests/                         # 74 项自动化用例
 ├── docs/                          # 设计/手册/测试报告/PPT 大纲/视频脚本
 ├── prompts/                       # AI 提示词记录（A/B/C/D 各自独占）
 ├── 01~04 *.md                     # 需求与协作文档
@@ -120,10 +120,11 @@ node scripts/test-all.mjs
 | 项 | 状态 |
 |---|---|
 | 网关全链路（12 设备 / 3 品牌 / 4 中心） | ✅ 可运行 |
-| 自动化测试 | ✅ 72/72 |
+| 自动化测试 | ✅ 74/74 |
 | ArkTS 客户端 | `main@92e0d32` 有 API 26 模拟器上的四中心记录。WSS 集成版本的 HAP 待构建复验 |
 | 普通用户端 | ✅ `MemberHomePage`：设备 / 自动化 / 我的，含权限说明与退出登录 |
 | TLS 实链路 | Gateway WSS 和客户端通信逻辑已跨隔离网络联调。目标系统 HAP 待复验 |
+| MQTT TLS | 网关、独立模拟器接入外部 Broker，已验证鉴权和重启恢复。见 [部署与验收](../../wlq/documents/MQTT设备侧加密联调.md) |
 | 开发板部署 | ⚠ 待硬件 |
 
 上机截图见 [使用手册 第 9 节](docs/04-manual.md)；构建与复现步骤见 [HAP 构建指南 第 8 节](docs/08-build-guide.md)。
