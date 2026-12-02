@@ -161,7 +161,7 @@ export class GatewayClient extends EventEmitter {
     }
 
     // 信封
-    if (msg.v === 1 && msg.payload) {
+    if (this.key && msg.v === 1 && msg.payload) {
       let body;
       try {
         body = open(this.key, msg, { aad: `${msg.id}:${msg.seq}` });

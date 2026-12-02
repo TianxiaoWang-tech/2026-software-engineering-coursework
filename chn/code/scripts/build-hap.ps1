@@ -7,13 +7,15 @@
 #
 # 参数：
 #   -BuildDir   纯 ASCII 构建目录（默认 D:\homecontrol）
-#   -Version    compatibleSdkVersion 写法（默认 26.0.0(26)，若报 00303312 需换成 IDE 生成的值）
-#   -Keep       构建后保留中间产物（默认保留）
+#   -Version    按需覆盖 SDK 版本。省略时保留现有产品配置
+#   -Product    构建指定产品。省略时使用工程默认产品
+#   -SkipSync   使用已在 DevEco 配置目标系统及签名的构建目录
 
 param(
   [string]$BuildDir = 'D:\homecontrol',
   # 实测结论：API 26+ 用 '26.0.0'（不能带括号），见 docs/08-build-guide.md
-  [string]$Version  = '26.0.0',
+  [string]$Version  = '',
+  [string]$Product = '',
   # 可显式传入 DevEco Studio 安装目录；不传则自动探测常见位置。
   [string]$DevEcoHome = '',
   [switch]$SkipSync
@@ -61,7 +63,7 @@ if (-not (Test-Path $node))   { throw "未找到内置 node：$node" }
 if (-not $SkipSync) {
   Write-Step "同步工程到 $proj"
   New-Item -ItemType Directory -Path $proj -Force | Out-Null
-  robocopy $mobile $proj /E /XD node_modules .hvigor build oh_modules /NFL /NDL /NJH /NJS /NP | Out-Null
+  robocopy $mobile $proj /E /XD node_modules .hvigor build oh_modules /XF signing.local.json5 /NFL /NDL /NJH /NJS /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "robocopy 失败：$LASTEXITCODE" }
 }
 
@@ -82,19 +84,26 @@ foreach ($p in $pairs) {
   }
 }
 
-# 3. 写工程配置（版本号是唯一的易变项）
-Write-Step "写入 build-profile.json5（compatibleSdkVersion=$Version）"
-$profile = @"
-{
-  "app": {
-    "signingConfigs": [],
-    "products": [ { "name": "default", "compatibleSdkVersion": "$Version", "targetSdkVersion": "$Version", "runtimeOS": "HarmonyOS" } ],
-    "buildModeSet": [ { "name": "debug" }, { "name": "release" } ]
-  },
-  "modules": [ { "name": "entry", "srcPath": "./entry", "targets": [ { "name": "default", "applyToProducts": ["default"] } ] } ]
+# 3. 保留工程产品和签名配置
+$profilePath = Join-Path $proj 'build-profile.json5'
+if (-not (Test-Path -LiteralPath $profilePath -PathType Leaf)) { throw "未找到工程配置：$profilePath" }
+$profile = Get-Content -LiteralPath $profilePath -Raw -Encoding utf8
+$signingFile = Join-Path $mobile 'signing.local.json5'
+if (-not $SkipSync -and (Test-Path -LiteralPath $signingFile -PathType Leaf)) {
+  $signing = (Get-Content -LiteralPath $signingFile -Raw -Encoding utf8).Trim()
+  if ($signing -notmatch '^\s*\[') { throw 'signing.local.json5 必须是 signingConfigs 数组' }
+  $profile = [regex]::new('"signingConfigs"\s*:\s*\[\s*\]').Replace(
+    $profile, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) '"signingConfigs": ' + $signing }, 1)
 }
-"@
-Set-Content -LiteralPath (Join-Path $proj 'build-profile.json5') -Value $profile -Encoding utf8
+if ($Version) {
+  if ($Version -notmatch '^\d+(\.\d+){0,2}(\(\d+\))?$') { throw 'SDK 版本格式不正确，请使用 DevEco 生成的值' }
+  $versionPattern = '(?<name>"(?:compatibleSdkVersion|targetSdkVersion)"\s*:\s*")[^"]+(")'
+  if ($profile -notmatch $versionPattern) { throw '未找到可覆盖的 SDK 版本。请在 DevEco 中配置产品' }
+  $profile = [regex]::Replace($profile, $versionPattern, ('${name}' + $Version + '"'))
+}
+if ($Version -or (-not $SkipSync -and (Test-Path -LiteralPath $signingFile -PathType Leaf))) {
+  Set-Content -LiteralPath $profilePath -Value $profile -Encoding utf8 -NoNewline
+}
 Set-Content -LiteralPath (Join-Path $proj 'local.properties') -Value ("sdk.dir=" + $sdk.Replace('\', '/')) -Encoding utf8
 
 # 4. 构建
@@ -108,8 +117,14 @@ $hvigor = Join-Path $shim '@ohos\hvigor\bin\hvigor.js'
 $stdout = Join-Path $BuildDir 'hvigor.stdout.log'
 $stderr = Join-Path $BuildDir 'hvigor.stderr.log'
 # 用 Start-Process 收口 stderr，避免 PowerShell 5 把 hvigor 的 WARN 当成终止错误。
+$buildArgs = @('"' + $hvigor + '"', '--no-daemon')
+if ($Product) {
+  if ($Product -notmatch '^[a-zA-Z0-9_-]+$') { throw '产品名称仅可包含字母、数字、下划线和连字符' }
+  $buildArgs += @('-p', "product=$Product")
+}
+$buildArgs += 'assembleHap'
 $proc = Start-Process -FilePath $node `
-  -ArgumentList @($hvigor, '--no-daemon', 'assembleHap') `
+  -ArgumentList $buildArgs `
   -WorkingDirectory $proj -NoNewWindow -Wait -PassThru `
   -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 $out = ''
@@ -125,7 +140,9 @@ if ($proc.ExitCode -ne 0) {
 }
 
 # 5. 产物回拷
-$haps = Get-ChildItem $proj -Recurse -Include '*.hap' -ErrorAction SilentlyContinue
+$outputProduct = if ($Product) { $Product } else { 'default' }
+$outputs = Join-Path $proj "entry\build\$outputProduct\outputs"
+$haps = @(Get-ChildItem -LiteralPath $outputs -Recurse -Filter '*.hap' -File -ErrorAction SilentlyContinue)
 if ($haps.Count -eq 0) {
   Write-Host ""
   Write-Host "未产出 HAP。常见原因：" -ForegroundColor Yellow

@@ -109,7 +109,7 @@ export class MqttClient extends EventEmitter {
       });
 
       socket.on('error', (err) => {
-        if (this.socket !== socket) return;
+        if (this.socket !== socket || this.state === 'closed') return;
         this.logger?.warn(`mqtt socket error: ${err.message}`);
         if (this.state === 'connecting') {
           clearTimeout(timer);
