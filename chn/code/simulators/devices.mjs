@@ -46,12 +46,10 @@ export function demoDevices() {
 }
 
 export class DeviceSimulator {
-  /**
-   * @param {{host?: string, port: number, devices?: any[], logger?: any}} opts
-   */
-  constructor({ host = '127.0.0.1', port, devices = demoDevices(), logger = null }) {
+  constructor({ host = '127.0.0.1', port, tls, username, password, devices = demoDevices(), logger = null }) {
     this.host = host;
     this.port = port;
+    this.connectionOptions = { tls, username, password };
     this.logger = logger;
     this.devices = new Map();
     for (const d of devices) this.devices.set(d.id, { ...d, state: { ...d.initial }, client: null });
@@ -59,46 +57,54 @@ export class DeviceSimulator {
   }
 
   async start() {
-    for (const [id, dev] of this.devices) {
-      const client = new MqttClient({
-        host: this.host,
-        port: this.port,
-        clientId: `dev-${id}`,
-        keepalive: 20,
-        will: { topic: `home/${id}/availability`, payload: 'offline', qos: 1, retain: true },
-        logger: this.logger,
-      });
-      client.on('message', (msg) => this.onMessage(id, msg));
-      await client.connect();
-      dev.client = client;
-
-      // 宣告（每设备一个 retain 主题，便于网关后启动也能发现）
-      await client.publish(
-        `home/discovery/${id}`,
-        JSON.stringify({
-          id,
-          name: dev.name,
-          category: dev.category,
-          brand: dev.brand,
-          model: dev.model,
-          areaId: dev.areaId,
-          capabilities: dev.capabilities,
-        }),
-        { qos: 1, retain: true },
-      );
-
-      await client.subscribe(`home/${id}/set`, 1);
-      await client.publish(`home/${id}/availability`, 'online', { qos: 1, retain: true });
-      await client.publish(`home/${id}/state`, JSON.stringify({ ...dev.state, ts: Date.now() }), { qos: 1, retain: true });
-      this.logger?.info(`sim device ready: ${id} (${dev.name})`);
+    if (this.running) return this;
+    try {
+      for (const dev of this.devices.values()) await this.connectDevice(dev);
+    } catch (err) {
+      await this.stop();
+      throw err;
     }
     this.running = true;
     return this;
   }
 
-  onMessage(deviceId, { topic, payload }) {
+  async connectDevice(dev) {
+    const { id, name, category, brand, model, areaId, capabilities } = dev;
+    const client = new MqttClient({
+      host: this.host,
+      port: this.port,
+      ...this.connectionOptions,
+      clientId: `dev-${id}`,
+      keepalive: 20,
+      will: { topic: `home/${id}/availability`, payload: 'offline', qos: 1, retain: true },
+      logger: this.logger,
+    });
+    dev.client = client;
+    client.on('message', async (msg) => {
+      try {
+        await this.onMessage(id, msg);
+      } catch (err) {
+        this.logger?.warn(`sim device ${id} response failed: ${err.message}`);
+      }
+    });
+    await client.start(async () => {
+      const [granted] = await client.subscribe(`home/${id}/set`, 1);
+      if (granted === 0x80) throw new Error(`MQTT broker refused commands for ${id}`);
+      await client.publish(`home/discovery/${id}`, JSON.stringify({ id, name, category, brand, model, areaId, capabilities }),
+        { qos: 1, retain: true });
+      await this.publishState(dev);
+      await client.publish(`home/${id}/availability`, 'online', { qos: 1, retain: true });
+      this.logger?.info(`sim device ready: ${id} (${name})`);
+    });
+  }
+
+  publishState(dev) {
+    return dev.client.publish(`home/${dev.id}/state`, JSON.stringify({ ...dev.state, ts: Date.now() }), { qos: 1, retain: true });
+  }
+
+  async onMessage(deviceId, { payload, retain }) {
     const dev = this.devices.get(deviceId);
-    if (!dev) return;
+    if (retain || dev?.client?.state !== 'connected') return;
     let cmd;
     try {
       cmd = JSON.parse(payload.toString('utf8'));
@@ -106,11 +112,12 @@ export class DeviceSimulator {
       return;
     }
 
+    if (typeof cmd?.msg_id !== 'string') return;
     const capability = cmd.capability;
     const value = cmd.value;
     const valid = dev.capabilities.some((c) => c.kind === capability && c.writable);
     if (!valid) {
-      dev.client.publish(
+      await dev.client.publish(
         `home/${deviceId}/ack`,
         JSON.stringify({ msg_id: cmd.msg_id, result: 'error', error: `不支持能力 ${capability}` }),
         { qos: 1 },
@@ -125,24 +132,26 @@ export class DeviceSimulator {
     }
 
     // 先回执，再上报状态（贴近真实设备的执行顺序）
-    dev.client.publish(`home/${deviceId}/ack`, JSON.stringify({ msg_id: cmd.msg_id, result: 'ok' }), { qos: 1 });
-    dev.client.publish(`home/${deviceId}/state`, JSON.stringify({ ...dev.state, ts: Date.now() }), { qos: 1, retain: true });
+    await dev.client.publish(`home/${deviceId}/ack`, JSON.stringify({ msg_id: cmd.msg_id, result: 'ok' }), { qos: 1 });
+    await this.publishState(dev);
     this.logger?.debug(`sim device ${deviceId} applied ${capability}=${value}`);
   }
 
   /** 模拟传感器读数变化 */
   publishSensor(deviceId, patch) {
     const dev = this.devices.get(deviceId);
-    if (!dev) return;
+    if (!dev?.client) return;
     Object.assign(dev.state, patch);
-    dev.client.publish(`home/${deviceId}/state`, JSON.stringify({ ...dev.state, ts: Date.now() }), { qos: 1, retain: true });
+    if (dev.client.state === 'connected') {
+      this.publishState(dev).catch((err) => this.logger?.warn(`sim state publish failed: ${err.message}`));
+    }
   }
 
   /** 模拟设备掉线（异常断开 → broker 发布遗嘱） */
   dropDevice(deviceId) {
     const dev = this.devices.get(deviceId);
     if (!dev) return;
-    dev.client.destroy();
+    dev.client?.destroy();
     dev.client = null;
   }
 
@@ -152,13 +161,17 @@ export class DeviceSimulator {
 
   async stop() {
     for (const dev of this.devices.values()) {
-      if (!dev.client) continue;
+      const client = dev.client;
+      if (!client) continue;
+      client.cancelReconnect();
       try {
-        await dev.client.publish(`home/${dev.id}/availability`, 'offline', { qos: 1, retain: true });
+        if (client.state === 'connected') {
+          await client.publish(`home/${dev.id}/availability`, 'offline', { qos: 1, retain: true });
+        }
+        client.end();
       } catch {
-        /* 忽略 */
+        client.destroy();
       }
-      dev.client.end();
       dev.client = null;
     }
     this.running = false;

@@ -22,6 +22,9 @@ export class MqttDriver {
     port = 1883,
     clientId = `gw-${randomId().slice(0, 6)}`,
     ackTimeoutMs = 5000,
+    tls,
+    username,
+    password,
     logger = null,
   } = {}) {
     this.id = 'mqtt';
@@ -30,9 +33,11 @@ export class MqttDriver {
     this.port = port;
     this.clientId = clientId;
     this.ackTimeoutMs = ackTimeoutMs;
+    this.connectionOptions = { tls, username, password };
     this.logger = logger;
 
     this.client = null;
+    this.ready = false;
     this.ctx = null;
     /** @type {Map<string, any>} 已接管设备 */
     this.devices = new Map();
@@ -45,6 +50,7 @@ export class MqttDriver {
     const client = new MqttClient({
       host: this.host,
       port: this.port,
+      ...this.connectionOptions,
       clientId: this.clientId,
       keepalive: 20,
       will: { topic: `gateway/${this.clientId}/availability`, payload: 'offline', qos: 1, retain: true },
@@ -52,30 +58,47 @@ export class MqttDriver {
     });
     this.client = client;
     client.on('message', (msg) => this.handleMessage(msg));
-    client.on('close', () => this.logger?.warn('mqtt driver connection closed'));
+    client.on('close', () => {
+      if (this.client !== client) return;
+      this.ready = false;
+      for (const deviceId of this.devices.keys()) this.ctx.emitAvailability(deviceId, false);
+      this.failPending(new AppError('网关与 Broker 已断开', { code: ErrorCode.OFFLINE, reason: FailReason.OFFLINE }));
+      this.logger?.warn('mqtt driver connection closed');
+    });
 
-    await client.connect();
-    await client.subscribe('home/discovery/+', 1);
-    await client.subscribe('home/+/state', 1);
-    await client.subscribe('home/+/availability', 1);
-    await client.subscribe('home/+/ack', 1);
-    await client.publish(`gateway/${this.clientId}/availability`, 'online', { qos: 1, retain: true });
-    this.logger?.info(`mqtt driver connected to ${this.host}:${this.port}`);
+    await client.start(async () => {
+      for (const topic of ['home/discovery/+', 'home/+/state', 'home/+/availability', 'home/+/ack']) {
+        const [granted] = await client.subscribe(topic, 1);
+        if (granted === 0x80) throw new Error(`MQTT broker refused subscription: ${topic}`);
+      }
+      await client.publish(`gateway/${this.clientId}/availability`, 'online', { qos: 1, retain: true });
+      this.ready = this.client === client && client.state === 'connected';
+      this.logger?.info(`mqtt driver connected to ${this.host}:${this.port}`);
+    });
+  }
+
+  failPending(error) {
+    for (const waiter of this.pendingAcks.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+    }
+    this.pendingAcks.clear();
   }
 
   async stop() {
-    for (const [, waiter] of this.pendingAcks) {
-      clearTimeout(waiter.timer);
-      waiter.reject(new AppError('driver stopping', { code: ErrorCode.INTERNAL }));
-    }
-    this.pendingAcks.clear();
-    try {
-      await this.client?.publish(`gateway/${this.clientId}/availability`, 'offline', { qos: 1, retain: true });
-    } catch {
-      /* 忽略 */
-    }
-    this.client?.end();
+    const client = this.client;
     this.client = null;
+    this.ready = false;
+    this.failPending(new AppError('driver stopping', { code: ErrorCode.INTERNAL }));
+    client?.cancelReconnect();
+    try {
+      if (client?.state === 'connected') {
+        await client.publish(`gateway/${this.clientId}/availability`, 'offline', { qos: 1, retain: true });
+      }
+      client?.end();
+    } catch {
+      client?.destroy();
+    }
   }
 
   handleMessage({ topic, payload }) {
@@ -118,6 +141,7 @@ export class MqttDriver {
         this.logger?.warn(`bad state payload from ${deviceId}`);
         return;
       }
+      if (!state || typeof state !== 'object' || Array.isArray(state)) return;
       const { ts, ...values } = state;
       this.ctx.emitState(deviceId, values);
       return;
@@ -135,8 +159,8 @@ export class MqttDriver {
       } catch {
         return;
       }
-      const waiter = this.pendingAcks.get(ack.msg_id);
-      if (!waiter) return;
+      const waiter = this.pendingAcks.get(ack?.msg_id);
+      if (!waiter || waiter.deviceId !== deviceId) return;
       clearTimeout(waiter.timer);
       this.pendingAcks.delete(ack.msg_id);
       if (ack.result === 'ok') waiter.resolve(ack);
@@ -162,7 +186,7 @@ export class MqttDriver {
    * 超时抛 TIMEOUT，由上层转成"控制失败-超时"提示。
    */
   async set(deviceId, capability, value) {
-    if (!this.client || this.client.state !== 'connected') {
+    if (!this.ready || this.client?.state !== 'connected') {
       throw new AppError('网关与 broker 未连接', { code: ErrorCode.OFFLINE, reason: FailReason.OFFLINE });
     }
     const msgId = randomId('m_');
@@ -173,10 +197,17 @@ export class MqttDriver {
         reject(new AppError('设备响应超时', { code: ErrorCode.TIMEOUT, reason: FailReason.TIMEOUT }));
       }, this.ackTimeoutMs);
       if (typeof timer.unref === 'function') timer.unref();
-      this.pendingAcks.set(msgId, { resolve, reject, timer });
+      this.pendingAcks.set(msgId, { resolve, reject, timer, deviceId });
     });
 
-    await this.client.publish(topic, JSON.stringify({ msg_id: msgId, capability, value }), { qos: 1 });
-    await ack;
+    try {
+      await Promise.all([ack, this.client.publish(topic, JSON.stringify({ msg_id: msgId, capability, value }), { qos: 1 })]);
+    } catch (err) {
+      if (!this.ready) throw new AppError('网关与 Broker 已断开', { code: ErrorCode.OFFLINE, reason: FailReason.OFFLINE });
+      throw err;
+    } finally {
+      clearTimeout(this.pendingAcks.get(msgId)?.timer);
+      this.pendingAcks.delete(msgId);
+    }
   }
 }

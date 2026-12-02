@@ -123,6 +123,40 @@ test('e2e: 设备掉线后网关在超时内标记离线（FR-1.7）', async () 
   }
 });
 
+test('e2e: Broker 重启后网关和模拟器重连并恢复灯态，忽略保留的旧指令', async () => {
+  let broker = new MqttBroker({ port: 0 });
+  const { port } = await broker.listen();
+  const deviceId = 'mqtt-light-1';
+  const sim = new DeviceSimulator({ port, devices: demoDevices().filter((device) => device.id === deviceId) });
+  const config = { mqtt: { enabled: true, host: '127.0.0.1', port }, simDriver: false };
+  const app = new GatewayApp({ logger: silent, config });
+  const setSwitch = (value) => app.control.control({ deviceId, capability: 'switch', value });
+  try {
+    await sim.start();
+    await app.start();
+    assert.equal((await setSwitch(true)).ok, true);
+    assert.ok(await waitFor(() => app.registry.getState(deviceId).switch === true));
+    await broker.close();
+    assert.ok(await waitFor(() => app.registry.getDevice(deviceId).online === false));
+    assert.equal((await setSwitch(false)).reason, 'offline');
+    broker = new MqttBroker({ port });
+    broker.retained.set(`home/${deviceId}/set`, {
+      qos: 1,
+      payload: Buffer.from(JSON.stringify({ msg_id: 'old-command', capability: 'switch', value: false })),
+    });
+    await broker.listen();
+    assert.ok(await waitFor(() => app.registry.getDevice(deviceId).online));
+    assert.equal(app.registry.getState(deviceId).switch, true);
+    assert.equal(sim.stateOf(deviceId).switch, true);
+    assert.equal((await setSwitch(false)).ok, true);
+    assert.ok(await waitFor(() => app.registry.getState(deviceId).switch === false));
+  } finally {
+    await app.stop();
+    await sim.stop();
+    await broker.close();
+  }
+});
+
 test('e2e: 指令下发到不支持的设备能力被拒绝', async () => {
   const broker = new MqttBroker({ port: 0 });
   const { port } = await broker.listen();

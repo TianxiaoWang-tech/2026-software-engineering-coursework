@@ -9,24 +9,34 @@
 
 import { DeviceSimulator, demoDevices } from './devices.mjs';
 import { createLogger } from '../gateway/core/log.mjs';
+import { loadMqttOptions, mqttEndpoint } from '../gateway/drivers/mqtt/options.mjs';
 
-const args = { host: '127.0.0.1', port: 1883 };
+const args = {};
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i += 1) {
-  if (argv[i] === '--host') args.host = argv[++i];
-  else if (argv[i] === '--port') args.port = Number(argv[++i]);
-  else if (argv[i] === '--help') {
-    console.log('用法: node simulators/run.mjs [--host 127.0.0.1] [--port 1883]');
+  const flag = argv[i];
+  if (flag === '--host' || flag === '--port' || flag === '--ca') {
+    const value = argv[++i];
+    if (!value || value.startsWith('--')) throw new Error(`${flag} 需要参数值`);
+    const key = flag === '--ca' ? 'caPath' : flag.slice(2);
+    args[key] = value;
+  } else if (flag === '--tls') {
+    args.secure = true;
+  } else if (flag === '--help') {
+    console.log('用法: node simulators/run.mjs [--host <host>] [--port <port>] [--tls] [--ca <PEM>]');
     process.exit(0);
+  } else {
+    throw new Error(`未知参数：${flag}`);
   }
 }
 
 const logger = createLogger({ level: 'info', scope: 'sim' });
-const sim = new DeviceSimulator({ host: args.host, port: args.port, devices: demoDevices(), logger });
+const config = loadMqttOptions(args);
+const sim = new DeviceSimulator({ ...config, devices: demoDevices(), logger });
 
 await sim.start();
 console.log(`\n设备仿真器已启动：${[...sim.devices.keys()].join(', ')}`);
-console.log(`Broker: mqtt://${args.host}:${args.port}\n`);
+console.log(`Broker: ${mqttEndpoint(config)}\n`);
 
 const shutdown = async () => {
   await sim.stop();

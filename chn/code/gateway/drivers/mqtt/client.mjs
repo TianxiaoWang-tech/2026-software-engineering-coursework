@@ -1,9 +1,10 @@
 /**
  * gateway/drivers/mqtt/client.mjs
- * 最小 MQTT 3.1.1 客户端（QoS 0/1、遗嘱、心跳、自动重连由驱动层负责）。
+ * MQTT 3.1.1 客户端（QoS 0/1、遗嘱、心跳、可选 TLS 和连接恢复）。
  */
 
 import net from 'node:net';
+import tlsSockets from 'node:tls';
 import { EventEmitter } from 'node:events';
 import * as p from './packet.mjs';
 
@@ -16,6 +17,7 @@ export class MqttClient extends EventEmitter {
     will = null,
     username,
     password,
+    tls = null,
     connectTimeoutMs = 5000,
     logger = null,
   } = {}) {
@@ -27,6 +29,7 @@ export class MqttClient extends EventEmitter {
     this.will = will;
     this.username = username;
     this.password = password;
+    this.tls = tls;
     this.connectTimeoutMs = connectTimeoutMs;
     this.logger = logger;
 
@@ -37,25 +40,39 @@ export class MqttClient extends EventEmitter {
     /** @type {Map<number, {resolve:Function, reject:Function, timer:any}>} */
     this.pending = new Map();
     this.keepaliveTimer = null;
+    this.awaitingPing = false;
+    this.restore = null;
+    this.retryTimer = null;
+    this.retryDelay = 500;
     this.subscriptions = new Map();
   }
 
   connect() {
     if (this.state === 'connected') return Promise.resolve(this);
-    this.state = 'connecting';
+    if (this.state === 'connecting') return Promise.reject(new Error('MQTT connection already in progress'));
+    this.parser = new p.PacketParser();
 
     return new Promise((resolve, reject) => {
-      const socket = net.createConnection({ host: this.host, port: this.port });
+      const address = { host: this.host, port: this.port };
+      const socket = this.tls
+        ? tlsSockets.connect({
+          ...address,
+          ca: this.tls.ca,
+          minVersion: 'TLSv1.2',
+          rejectUnauthorized: true,
+          servername: net.isIP(this.host) ? undefined : this.host,
+        })
+        : net.createConnection(address);
+      this.state = 'connecting';
       this.socket = socket;
       socket.setNoDelay(true);
 
       const timer = setTimeout(() => {
         socket.destroy();
-        this.state = 'closed';
         reject(new Error(`MQTT connect timeout (${this.host}:${this.port})`));
       }, this.connectTimeoutMs);
 
-      socket.on('connect', () => {
+      socket.once(this.tls ? 'secureConnect' : 'connect', () => {
         socket.write(
           p.buildConnect({
             clientId: this.clientId,
@@ -68,33 +85,36 @@ export class MqttClient extends EventEmitter {
       });
 
       socket.on('data', (chunk) => {
-        let packets;
+        if (this.socket !== socket) return;
         try {
-          packets = this.parser.push(chunk);
+          for (const pkt of this.parser.push(chunk)) this.handlePacket(pkt, { timer, resolve, reject });
         } catch (err) {
           this.logger?.error(`mqtt parse error: ${err.message}`);
           socket.destroy();
-          return;
         }
-        for (const pkt of packets) this.handlePacket(pkt, { timer, resolve, reject });
       });
 
       socket.on('close', () => {
         clearTimeout(timer);
+        reject(new Error('MQTT connection closed'));
+        if (this.socket !== socket) return;
+        this.socket = null;
         this.stopKeepalive();
         this.failPending(new Error('MQTT connection closed'));
         if (this.state !== 'closed') {
           this.state = 'closed';
           this.emit('close');
         }
+        this.scheduleReconnect();
       });
 
       socket.on('error', (err) => {
+        if (this.socket !== socket) return;
         this.logger?.warn(`mqtt socket error: ${err.message}`);
         if (this.state === 'connecting') {
           clearTimeout(timer);
-          this.state = 'closed';
           reject(err);
+          socket.destroy();
           return;
         }
         // 没有监听者时不能 emit('error')，否则 Node 会抛未捕获异常
@@ -103,12 +123,53 @@ export class MqttClient extends EventEmitter {
     });
   }
 
+  /** 首次连接失败交给调用方。连接成功后，断线时重新执行订阅与设备状态发布。 */
+  async start(restore) {
+    try {
+      await this.connect();
+      await restore();
+      if (this.state !== 'connected') throw new Error('MQTT connection closed during setup');
+      this.restore = restore;
+    } catch (err) {
+      this.destroy();
+      throw err;
+    }
+  }
+
+  scheduleReconnect() {
+    if (!this.restore || this.retryTimer) return;
+    this.retryTimer = setTimeout(async () => {
+      this.retryTimer = null;
+      const restore = this.restore;
+      if (!restore) return;
+      try {
+        await this.connect();
+        if (this.restore !== restore) return;
+        await restore();
+        if (this.state === 'connected') this.retryDelay = 500;
+      } catch (err) {
+        if (this.restore !== restore) return;
+        this.logger?.warn(`mqtt reconnect failed: ${err.message}`);
+        if (this.socket) this.socket.destroy();
+        else this.scheduleReconnect();
+      }
+    }, this.retryDelay);
+    this.retryDelay = Math.min(this.retryDelay * 2, 5000);
+  }
+
+  cancelReconnect() {
+    this.restore = null;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
   handlePacket({ type, flags, body }, ctx) {
     switch (type) {
       case p.T.CONNACK: {
         const { code } = p.decodeConnack(body);
         if (code !== 0) {
           ctx.reject(new Error(`MQTT CONNACK refused: code=${code}`));
+          this.socket.destroy();
           return;
         }
         clearTimeout(ctx.timer);
@@ -135,6 +196,7 @@ export class MqttClient extends EventEmitter {
         return;
       }
       case p.T.PINGRESP:
+        this.awaitingPing = false;
         return;
       default:
         this.logger?.debug(`mqtt unhandled packet type ${type}`);
@@ -170,7 +232,13 @@ export class MqttClient extends EventEmitter {
     this.stopKeepalive();
     const period = Math.max(5, this.keepalive / 2) * 1000;
     this.keepaliveTimer = setInterval(() => {
-      if (this.state === 'connected') this.socket?.write(p.buildPingreq());
+      if (this.state !== 'connected') return;
+      if (this.awaitingPing) {
+        this.socket?.destroy();
+        return;
+      }
+      this.awaitingPing = true;
+      this.socket?.write(p.buildPingreq());
     }, period);
     if (typeof this.keepaliveTimer.unref === 'function') this.keepaliveTimer.unref();
   }
@@ -178,6 +246,7 @@ export class MqttClient extends EventEmitter {
   stopKeepalive() {
     if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
     this.keepaliveTimer = null;
+    this.awaitingPing = false;
   }
 
   failPending(err) {
@@ -214,8 +283,14 @@ export class MqttClient extends EventEmitter {
 
   /** 正常断开（不触发遗嘱） */
   end() {
+    this.cancelReconnect();
+    const connected = this.state === 'connected';
     this.stopKeepalive();
     this.state = 'closed';
+    if (!connected) {
+      this.socket?.destroy();
+      return;
+    }
     try {
       this.socket?.write(p.buildDisconnect());
       this.socket?.end();
@@ -226,6 +301,7 @@ export class MqttClient extends EventEmitter {
 
   /** 强制断开（对端会收到遗嘱，用于测试离线检测） */
   destroy() {
+    this.cancelReconnect();
     this.stopKeepalive();
     this.state = 'closed';
     this.socket?.destroy();

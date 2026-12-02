@@ -14,6 +14,7 @@ import { GatewayApp } from './app.mjs';
 import { ApiService } from './services/api.mjs';
 import { GatewayWsServer, loadTlsConfig } from './services/ws.mjs';
 import { MqttBroker } from './drivers/mqtt/broker.mjs';
+import { loadMqttOptions, mqttEndpoint } from './drivers/mqtt/options.mjs';
 import { createLogger } from './core/log.mjs';
 
 function parseArgs(argv) {
@@ -21,8 +22,9 @@ function parseArgs(argv) {
     port: 8765,
     host: '127.0.0.1',
     broker: false,
-    brokerPort: 1883,
+    brokerPort: undefined,
     mqtt: false,
+    mqttOptions: {},
     log: 'info',
     lan: [],
     dataDir: '.runtime',
@@ -47,17 +49,28 @@ function parseArgs(argv) {
       case '--mqtt':
         args.mqtt = true;
         break;
+      case '--mqtt-tls':
+        args.mqtt = true;
+        args.mqttOptions.secure = true;
+        break;
       case '--log':
         args.log = argv[++i];
         break;
       case '--data-dir':
       case '--tls-key':
-      case '--tls-cert': {
+      case '--tls-cert':
+      case '--mqtt-host':
+      case '--mqtt-port':
+      case '--mqtt-ca': {
         const value = argv[++i];
         if (!value || value.startsWith('--')) throw new Error(`${a} 需要文件或目录路径`);
         if (a === '--data-dir') args.dataDir = value;
         if (a === '--tls-key') args.keyPath = value;
         if (a === '--tls-cert') args.certPath = value;
+        if (a === '--mqtt-host') args.mqttOptions.host = value;
+        if (a === '--mqtt-port') args.mqttOptions.port = value;
+        if (a === '--mqtt-ca') args.mqttOptions.caPath = value;
+        if (a.startsWith('--mqtt-')) args.mqtt = true;
         break;
       }
       case '--lan':
@@ -77,13 +90,17 @@ function parseArgs(argv) {
         console.log('用法: node gateway/main.mjs [--port 8765] [--host 0.0.0.0] [--lan http://127.0.0.1:9100]');
         console.log('       [--mqtt] [--broker] [--broker-port 1883] [--log info] [--state <file>] [--no-persist] [--no-sim]');
         console.log('       [--data-dir <dir>] [--tls-key <PEM> --tls-cert <PEM>]');
+        console.log('       [--mqtt-host <host>] [--mqtt-port <port>] [--mqtt-tls] [--mqtt-ca <PEM>]');
         process.exit(0);
         break;
       default:
         break;
     }
   }
-  if (args.broker) args.mqtt = true;
+  if (args.broker) {
+    if (Object.keys(args.mqttOptions).length) throw new Error('--broker 与外部 Broker 参数不能同时使用');
+    args.mqtt = true;
+  }
   if (args.state === undefined) args.state = join(args.dataDir, 'gateway-state.json');
   return args;
 }
@@ -103,11 +120,14 @@ async function main() {
   }
 
   let broker = null;
+  let mqtt = args.mqtt && !args.broker
+    ? loadMqttOptions({ ...args.mqttOptions, port: args.mqttOptions.port ?? args.brokerPort })
+    : null;
   if (args.broker) {
-    broker = new MqttBroker({ port: args.brokerPort, logger: logger.child('broker') });
+    broker = new MqttBroker({ port: args.brokerPort ?? 1883, logger: logger.child('broker') });
     const info = await broker.listen();
     logger.info(`built-in MQTT broker on ${info.host}:${info.port}`);
-    args.brokerPort = info.port;
+    mqtt = loadMqttOptions(info, {});
   }
 
   const app = new GatewayApp({
@@ -115,7 +135,7 @@ async function main() {
     config: {
       logLevel: args.log,
       gatewayId: 'gateway-001',
-      mqtt: { enabled: args.mqtt, host: '127.0.0.1', port: args.brokerPort },
+      mqtt: { ...mqtt, enabled: args.mqtt },
       keystore: { file: join(args.dataDir, 'keys.json'), passphrase: passphrase ?? 'home-control-dev' },
       accounts: tls ? { adminPassword, demoAccounts: false } : undefined,
       access: tls ? { pin: accessPin ?? null } : undefined,
@@ -135,7 +155,8 @@ async function main() {
   console.log('  家居设备控制系统 · OpenHarmony 网关');
   console.log(`  设备 ${app.registry.listDevices().length} 台 / 区域 ${app.registry.listAreas().length} 个 / 适配器 ${app.adapters.list().length} 个`);
   const host = info.host.includes(':') ? `[${info.host}]` : info.host;
-  console.log(`  WebSocket : ${info.secure ? 'wss' : 'ws'}://${host}:${info.port}${args.broker ? `  MQTT: ${args.brokerPort}` : ''}`);
+  console.log(`  WebSocket : ${info.secure ? 'wss' : 'ws'}://${host}:${info.port}`);
+  if (mqtt) console.log(`  MQTT      : ${mqttEndpoint(mqtt)}`);
   console.log(info.secure ? '  账户      : 参照部署配置' : '  演示账户  : admin / member / guest');
   console.log('  状态文件  :', args.state ?? '(已关闭持久化)');
   console.log('  契约指纹  :', app.keystore?.fingerprint);
