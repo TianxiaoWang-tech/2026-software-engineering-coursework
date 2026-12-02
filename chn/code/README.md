@@ -18,7 +18,7 @@ node scripts/demo.mjs
 # 2. 启动网关（含内置 MQTT Broker 与仿真家庭）
 node gateway/main.mjs --broker --mqtt
 
-# 3. 跑全部测试（72 项）
+# 3. 跑全部测试
 node scripts/test-all.mjs
 ```
 
@@ -126,6 +126,7 @@ node scripts/test-all.mjs
 | 自动化详情 | ✅ `AdminAutomationDetailPage`：详情、修改触发方式/动作/启用状态/普通用户 ACL |
 | 成员角色 | ✅ 新建成员可选管理员 / 普通用户 / 访客只读 |
 | TLS 实链路 | Gateway WSS 和客户端通信逻辑已跨隔离网络联调。目标系统 HAP 待复验 |
+| MQTT TLS | 网关、独立模拟器接入外部 Broker，已验证鉴权和重启恢复。见 [部署与验收](../../wlq/documents/MQTT设备侧加密联调.md) |
 | 开发板部署 | ⚠ 待硬件 |
 
 上机截图见 [使用手册 第 9 节](docs/04-manual.md)；构建与复现步骤见 [HAP 构建指南 第 8 节](docs/08-build-guide.md)。
