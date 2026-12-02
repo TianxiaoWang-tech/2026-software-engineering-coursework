@@ -322,7 +322,7 @@ struct AdminAutomationDetailPage {
             Text('动作列表').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937').width('100%')
             ForEach(this.actions, (a: EditAction, index: number) => {
               this.actionRow(a, index)
-            }, (a: EditAction, index: number) => `${index}:${a.deviceId}:${a.capability}`)
+            }, (a: EditAction, index: number) => `${index}:${a.deviceId}:${a.capability}:${a.value}`)
             if (this.actions.length === 0) {
               Text('还没有动作，请在下方添加').fontSize(11).fontColor('#8A94A6').width('100%')
             }

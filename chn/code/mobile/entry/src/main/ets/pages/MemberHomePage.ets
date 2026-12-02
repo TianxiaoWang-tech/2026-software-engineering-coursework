@@ -337,7 +337,8 @@ struct MemberHomePage {
               .onClick(() => this.runScene(s))
           }
           .width('92%').padding(13).backgroundColor(CARD).borderRadius(12)
-        }, (s: SceneRecord) => s.id)
+        }, (s: SceneRecord) => s.id + ':' + (s.enabled ? '1' : '0')
+          + ':' + (s.allowedToRun === false ? '0' : '1') + ':' + s.name)
         if (this.scenes.length === 0) {
           Text('暂无可见场景').fontSize(12).fontColor('#8A94A6').width('92%')
         }
@@ -363,7 +364,8 @@ struct MemberHomePage {
               .onClick(() => this.runAutomation(a))
           }
           .width('92%').padding(13).backgroundColor(CARD).borderRadius(12)
-        }, (a: AutomationRecord) => a.id)
+        }, (a: AutomationRecord) => a.id + ':' + (a.enabled ? '1' : '0')
+          + ':' + (a.allowedToRun === false ? '0' : '1') + ':' + a.name)
         if (this.automations.length === 0) {
           Text('暂无可见自动化').fontSize(12).fontColor('#8A94A6').width('92%')
         }

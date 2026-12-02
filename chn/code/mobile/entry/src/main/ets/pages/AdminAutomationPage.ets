@@ -161,9 +161,10 @@ export struct AdminAutomationTab {
     }
   }
 
-  async toggle(a: AutomationRecord): Promise<void> {
-    const ok: boolean = await gateway.toggleAutomation(a.id, !a.enabled);
+  async toggle(a: AutomationRecord, enabled: boolean): Promise<void> {
+    const ok: boolean = await gateway.toggleAutomation(a.id, enabled);
     if (ok) this.reload();
+    else promptAction.showToast({ message: '启用状态保存失败' });
   }
 
   async remove(a: AutomationRecord): Promise<void> {
@@ -211,7 +212,7 @@ export struct AdminAutomationTab {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: a.enabled })
-          .onChange(() => this.toggle(a))
+          .onChange((on: boolean) => this.toggle(a, on))
       }
       .width('100%')
       Row() {
@@ -372,7 +373,9 @@ export struct AdminAutomationTab {
           if (this.showForm) this.formPanel()
           ForEach(this.automations, (a: AutomationRecord) => {
             this.automationCard(a)
-          }, (a: AutomationRecord) => a.id)
+          }, (a: AutomationRecord) => a.id + ':' + (a.enabled ? '1' : '0') + ':' + a.name
+            + ':' + (this.aclVisible(a) ? '1' : '0') + ':' + (this.aclRunnable(a) ? '1' : '0')
+            + ':' + ((a.actions ?? []).length))
           if (this.automations.length === 0 && !this.showForm) {
             Text('还没有自动化，点击右上角“+ 新建”').fontSize(13).fontColor('#8A94A6')
               .width('100%').textAlign(TextAlign.Center).margin({ top: 40 })
