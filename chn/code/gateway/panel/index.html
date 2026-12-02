@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>本地控制面板</title>
+  <link rel="stylesheet" href="/panel.css">
+  <script type="module" src="/panel.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>本地控制面板</h1>
+    <div class="session" hidden><span id="role"></span><button id="logout" class="secondary">退出登录</button></div>
+  </header>
+  <main>
+    <form id="login" class="login">
+      <h2>登录网关</h2>
+      <label>用户名 <input name="name" required autocomplete="username"></label>
+      <label>口令 <input name="password" required type="password" autocomplete="current-password"></label>
+      <button>登录</button>
+    </form>
+    <p id="status" role="status"></p>
+    <div id="workspace" hidden>
+      <div class="summary"><h2>设备</h2><span id="count"></span></div>
+      <div id="devices" class="device-grid"></div>
+      <section id="routines" hidden>
+        <h2>场景与自动化</h2>
+        <div id="routine-list"></div>
+      </section>
+    </div>
+  </main>
+  <dialog id="unlock">
+    <form method="dialog">
+      <h2 id="unlock-title">门禁二次确认</h2>
+      <label>开锁 PIN <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" autocomplete="off" required></label>
+      <div class="dialog-actions">
+        <button value="cancel" formnovalidate class="secondary">取消</button>
+        <button value="unlock">确认开锁</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
