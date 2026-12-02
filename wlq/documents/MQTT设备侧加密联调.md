@@ -29,7 +29,7 @@ node gateway/main.mjs --mqtt-tls --mqtt-host broker.example --mqtt-port 8883 --m
 node simulators/run.mjs --host broker.example --port 8883 --tls --ca ./broker-ca.pem
 ```
 
-TLS 模式的默认端口为 8883。首次连接失败会返回错误。连接成功后再断开，两端自动重连。网关恢复订阅，模拟器重新宣告设备、上报当前状态，并忽略 Broker 重发的保留控制报文。模拟器须保持运行才能保留本轮模拟灯态。本机演示仍可用 `node gateway/main.mjs --broker` 和 `node simulators/run.mjs`，默认使用本机 1883。
+TLS 模式的默认端口为 8883。网关初次遇到连接拒绝或超时时会继续提供本地服务并尝试重连，证书和账号校验失败会返回错误。模拟器首次连接失败时返回错误。连接成功后再断开，两端自动重连。网关恢复订阅，模拟器重新宣告设备、上报当前状态，并忽略 Broker 重发的保留控制报文。本机演示可用 `node gateway/main.mjs --broker` 和 `node simulators/run.mjs`，默认使用本机 1883。[定时灯光断网恢复](定时灯光断网恢复与验收.md)
 
 ## 验收
 

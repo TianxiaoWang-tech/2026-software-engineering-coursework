@@ -7,6 +7,7 @@
  */
 
 import { randomId } from '../../security/crypto.mjs';
+import { OfflineAutomationQueue } from './offline.mjs';
 
 /* ------------------------------ 场景 ------------------------------ */
 
@@ -76,12 +77,13 @@ export class SceneService {
 export const DEFAULT_RULES_CONFIG = { tickMs: 1000 };
 
 export class AutomationEngine {
-  constructor({ registry, bus, control, logger = null, now = () => Date.now(), config = {} }) {
+  constructor({ registry, bus, control, logger = null, now = () => Date.now(), persist = () => true, config = {} }) {
     this.registry = registry;
     this.bus = bus;
     this.control = control;
     this.logger = logger;
     this.now = now;
+    this.persist = persist;
     this.config = { ...DEFAULT_RULES_CONFIG, ...config };
 
     /** @type {Map<string, any>} */
@@ -91,12 +93,31 @@ export class AutomationEngine {
     this.executions = [];
     this.timer = null;
     this.unsubscribers = [bus.on('state_changed', (evt) => this.onStateChanged(evt.data))];
+    this.offlineQueue = new OfflineAutomationQueue({
+      registry, bus, control, now, persist,
+      getRule: (id) => this.get(id),
+      checkConditions: (rule) => this.conditionsMet(rule, new Date(this.now()), true),
+    });
   }
 
   save(automation) {
     const record = { id: automation.id ?? randomId('auto_'), enabled: true, conditions: [], actions: [], ...automation };
     this.automations.set(record.id, record);
+    this.offlineQueue.discard(item => item.automationId === record.id);
     return record;
+  }
+
+  remove(id) {
+    this.automations.delete(id);
+    this.firedMinute.delete(id);
+    this.offlineQueue.discard(item => item.automationId === id);
+  }
+
+  setEnabled(id, enabled) {
+    const rule = this.get(id);
+    rule.enabled = Boolean(enabled);
+    if (!rule.enabled) this.offlineQueue.discard(item => item.automationId === id);
+    return rule.enabled;
   }
 
   list() {
@@ -121,18 +142,23 @@ export class AutomationEngine {
 
   start() {
     if (this.timer) return;
-    this.timer = setInterval(() => this.tick(), this.config.tickMs);
+    this.offlineQueue.start();
+    this.timer = setInterval(() => {
+      this.tick().catch(err => this.logger?.warn(`automation tick failed: ${err.message}`));
+    }, this.config.tickMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
   }
 
-  stop() {
+  async stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     for (const off of this.unsubscribers) off();
+    await this.offlineQueue.stop();
   }
 
   /** 定时触发检查（每秒一次，命中同一分钟只触发一次） */
-  tick(at = this.now()) {
+  async tick(at = this.now()) {
+    const executions = [this.offlineQueue.flush()];
     const d = new Date(at);
     const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     const weekday = d.getDay() === 0 ? 7 : d.getDay();
@@ -143,8 +169,10 @@ export class AutomationEngine {
       if (!timeMatches(t, hhmm, weekday)) continue;
       if (this.firedMinute.get(automation.id) === `${hhmm}@${d.toDateString()}`) continue;
       this.firedMinute.set(automation.id, `${hhmm}@${d.toDateString()}`);
-      this.fire(automation, { reason: `定时 ${hhmm}` });
+      this.persist();
+      executions.push(this.fire(automation, { reason: `定时 ${hhmm}`, scheduled: true }));
     }
+    await Promise.all(executions);
   }
 
   /** 状态触发检查（FR-5.3） */
@@ -161,10 +189,11 @@ export class AutomationEngine {
   }
 
   /** 条件判断：全部满足才执行（"触发—条件—动作"） */
-  conditionsMet(automation, at = new Date(this.now())) {
+  conditionsMet(automation, at = new Date(this.now()), fresh = false) {
     for (const cond of automation.conditions ?? []) {
       const entity = this.registry.entities.get(cond.entity);
       if (!entity) return false;
+      if (fresh && (!this.registry.devices.get(entity.deviceId)?.online || this.registry.isStale(entity))) return false;
       const value = entity.value;
       if (!compare(value, cond.op, cond.value, cond.value2)) return false;
       if (cond.timeRange && !inTimeRange(at, cond.timeRange)) return false;
@@ -172,7 +201,7 @@ export class AutomationEngine {
     return true;
   }
 
-  async fire(automation, { reason = '' } = {}) {
+  async fire(automation, { reason = '', scheduled = false } = {}) {
     const now = this.now();
     if (automation.cooldownMs && automation.lastFiredAt && now - automation.lastFiredAt < automation.cooldownMs) {
       this.logger?.debug(`automation ${automation.id} in cooldown, skip`);
@@ -185,7 +214,8 @@ export class AutomationEngine {
 
     automation.lastFiredAt = now;
     const actions = automation.actions ?? [];
-    const results = await this.control.controlMany(actions, `automation:${automation.id}`);
+    const enqueue = scheduled ? (action, result) => this.offlineQueue.consider(automation, action, result, now) : undefined;
+    const results = await this.control.controlMany(actions, `automation:${automation.id}`, enqueue);
     const record = {
       automationId: automation.id,
       name: automation.name,

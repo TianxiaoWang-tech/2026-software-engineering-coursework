@@ -98,6 +98,7 @@ export class GatewayApp {
       control: this.control,
       logger: this.logger,
       now,
+      persist: () => this.persistNow(),
     });
 
     this.users = new UserStore({ now, logger: this.logger });
@@ -122,6 +123,12 @@ export class GatewayApp {
     this.bus.on('gateway_added', () => this.schedulePersist());
     this.bus.on('gateway_removed', () => this.schedulePersist());
     this.bus.on('gateway_updated', () => this.schedulePersist());
+    this.bus.on('offline_automation_result', ({ data }) => this.recordAudit({
+      userId: `automation:${data.automationId}`,
+      action: 'automation.retry',
+      target: `${data.action.deviceId}.${data.action.capability}`,
+      result: data.result.ok ? 'success' : 'failure',
+    }));
   }
 
   /** 密钥层初始化（HUKS 的参考实现） */
@@ -312,6 +319,12 @@ export class GatewayApp {
     if (Array.isArray(saved?.automations)) {
       this.automations.load(saved.automations);
     }
+    for (const item of Array.isArray(saved?.automationMinutes) ? saved.automationMinutes : []) {
+      if (Array.isArray(item) && this.automations.get(item[0]) && typeof item[1] === 'string') {
+        this.automations.firedMinute.set(item[0], item[1]);
+      }
+    }
+    this.automations.offlineQueue.load(saved?.offlineAutomationActions);
     this.automations.start();
 
     // 周期性扫描离线设备（FR-1.7）
@@ -327,9 +340,9 @@ export class GatewayApp {
   async stop() {
     this.started = false;
     // 先落盘再断开网关，避免把“运行中的设备列表”写成空配置。
-    this.persistNow();
     clearInterval(this.sweepTimer);
-    this.automations.stop();
+    await this.automations.stop();
+    this.persistNow();
     this.lighting.stop();
     this.climate.stop();
     this.access.stop();
@@ -357,6 +370,8 @@ export class GatewayApp {
       acl: this.permissions.toJSON(),
       gateways: this.gateways.toJSON(),
       automations: this.automations.toJSON(),
+      automationMinutes: [...this.automations.firedMinute],
+      offlineAutomationActions: this.automations.offlineQueue.toJSON(),
       scenes: this.scenes.toJSON(),
       deviceOverrides: this.registry.listDevices().map((d) => ({
         id: d.id,
@@ -372,7 +387,7 @@ export class GatewayApp {
   }
 
   persistNow() {
-    this.persistence?.flush(() => this.persistData());
+    return this.persistence?.flush(() => this.persistData()) ?? true;
   }
 
   markDeviceRemoved(deviceId) {

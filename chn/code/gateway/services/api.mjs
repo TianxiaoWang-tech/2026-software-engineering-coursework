@@ -368,7 +368,7 @@ export class ApiService {
     if (!this.app.automations.get(automationId)) {
       throw new AppError('自动化不存在', { code: ErrorCode.NOT_FOUND });
     }
-    this.app.automations.automations.delete(automationId);
+    this.app.automations.remove(automationId);
     this.app.permissions.automationAcl.delete(automationId);
     this.app.schedulePersist();
     this.app.recordAudit({ userId: session.userId, action: 'automation.remove', target: automationId, result: 'success' });
@@ -378,10 +378,10 @@ export class ApiService {
   async automationToggle({ automationId, enabled }, session) {
     const automation = this.app.automations.get(automationId);
     if (!automation) throw new AppError('自动化不存在', { code: ErrorCode.NOT_FOUND });
-    automation.enabled = Boolean(enabled);
+    const active = this.app.automations.setEnabled(automationId, enabled);
     this.app.schedulePersist();
     this.app.recordAudit({ userId: session.userId, action: 'automation.toggle', target: automationId, result: 'success' });
-    return { automationId, enabled: automation.enabled };
+    return { automationId, enabled: active };
   }
 
   async automationAclSet({ automationId, visibleToMembers, runnableByMembers }, session) {
@@ -487,6 +487,11 @@ export class ApiService {
       name: '离线设备',
       ok: devices.every((d) => d.online || d.category === 'sensor'),
       detail: devices.filter((d) => !d.online).map((d) => d.name).join(', ') || '无',
+    });
+    checks.push({
+      name: '定时灯光待补发',
+      ok: true,
+      detail: `${this.app.automations.offlineQueue.size} 条`,
     });
 
     return { at: this.app.now(), checks };

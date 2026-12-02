@@ -74,7 +74,7 @@ export class MqttDriver {
       await client.publish(`gateway/${this.clientId}/availability`, 'online', { qos: 1, retain: true });
       this.ready = this.client === client && client.state === 'connected';
       this.logger?.info(`mqtt driver connected to ${this.host}:${this.port}`);
-    });
+    }, { retryInitial: true });
   }
 
   failPending(error) {
@@ -187,7 +187,9 @@ export class MqttDriver {
    */
   async set(deviceId, capability, value) {
     if (!this.ready || this.client?.state !== 'connected') {
-      throw new AppError('网关与 broker 未连接', { code: ErrorCode.OFFLINE, reason: FailReason.OFFLINE });
+      throw new AppError('网关与 broker 未连接', {
+        code: ErrorCode.OFFLINE, reason: FailReason.OFFLINE, details: { notDispatched: true },
+      });
     }
     const msgId = randomId('m_');
     const topic = `home/${deviceId}/set`;

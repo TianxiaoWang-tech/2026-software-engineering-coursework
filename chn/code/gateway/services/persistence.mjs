@@ -33,14 +33,16 @@ export class PersistenceService {
   }
 
   save(data) {
-    if (!this.file) return;
+    if (!this.file) return true;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const tmp = `${this.file}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
       fs.renameSync(tmp, this.file);
+      return true;
     } catch (err) {
       this.logger?.warn(`state save failed (${this.file}): ${err.message}`);
+      return false;
     }
   }
 
@@ -56,11 +58,11 @@ export class PersistenceService {
   }
 
   flush(getData) {
-    if (!this.file) return;
+    if (!this.file) return true;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    this.save(getData());
+    return this.save(getData());
   }
 }

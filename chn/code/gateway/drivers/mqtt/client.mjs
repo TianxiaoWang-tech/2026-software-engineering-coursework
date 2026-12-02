@@ -8,6 +8,10 @@ import tlsSockets from 'node:tls';
 import { EventEmitter } from 'node:events';
 import * as p from './packet.mjs';
 
+const TRANSIENT_CONNECT_ERRORS = new Set([
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN',
+]);
+
 export class MqttClient extends EventEmitter {
   constructor({
     host = '127.0.0.1',
@@ -69,7 +73,7 @@ export class MqttClient extends EventEmitter {
 
       const timer = setTimeout(() => {
         socket.destroy();
-        reject(new Error(`MQTT connect timeout (${this.host}:${this.port})`));
+        reject(Object.assign(new Error(`MQTT connect timeout (${this.host}:${this.port})`), { code: 'ETIMEDOUT' }));
       }, this.connectTimeoutMs);
 
       socket.once(this.tls ? 'secureConnect' : 'connect', () => {
@@ -123,14 +127,20 @@ export class MqttClient extends EventEmitter {
     });
   }
 
-  /** 首次连接失败交给调用方。连接成功后，断线时重新执行订阅与设备状态发布。 */
-  async start(restore) {
+  /** 连接成功后自动恢复订阅。网关可在首次网络故障时继续提供本地服务。 */
+  async start(restore, { retryInitial = false } = {}) {
     try {
       await this.connect();
       await restore();
       if (this.state !== 'connected') throw new Error('MQTT connection closed during setup');
       this.restore = restore;
     } catch (err) {
+      if (retryInitial && TRANSIENT_CONNECT_ERRORS.has(err.code)) {
+        this.logger?.warn(`mqtt unavailable at startup, will reconnect: ${err.message}`);
+        this.restore = restore;
+        this.scheduleReconnect();
+        return;
+      }
       this.destroy();
       throw err;
     }
