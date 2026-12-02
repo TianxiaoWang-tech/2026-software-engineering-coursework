@@ -107,10 +107,15 @@ test('persistence: 局域网网关配置重启后自动重连', async () => {
     const first = await makeApp(stateFile, keysFile);
     app1 = first.app;
     const admin = await login(first.api, 'admin', 'admin12345');
-    await first.api.call({
+    const added = await first.api.call({
       method: 'gateway.add',
       token: admin,
       params: { endpoint: `http://127.0.0.1:${info.port}`, name: '重启测试网关' },
+    });
+    await first.api.call({
+      method: 'gateway.selectDevices',
+      token: admin,
+      params: { gatewayId: added.data.gateway.id, deviceIds: ['sim-light-1'] },
     });
     await app1.stop();
     app1 = null;
@@ -121,8 +126,10 @@ test('persistence: 局域网网关配置重启后自动重连', async () => {
     const gateways = await second.api.call({ method: 'gateway.list', token: admin2 });
     assert.equal(gateways.data.gateways.length, 1);
     assert.equal(gateways.data.gateways[0].name, '重启测试网关');
+    assert.deepEqual(gateways.data.gateways[0].selectedDeviceIds, ['sim-light-1']);
     const list = await second.api.call({ method: 'device.list', token: admin2 });
     assert.ok(list.data.devices.some((d) => d.id === 'sim-light-1'));
+    assert.equal(list.data.devices.some((d) => d.id === 'sim-ac-1'), false);
   } finally {
     if (app1) await app1.stop();
     if (app2) await app2.stop();

@@ -22,6 +22,8 @@ import {
   GatewayRecord,
   GatewayAddParams,
   GatewayIdParams,
+  GatewayDeviceList,
+  GatewaySelectParams,
   DeviceAcl,
   DeviceAclParams,
   DeviceIdParams,
@@ -334,6 +336,18 @@ export class GatewayClient {
   async refreshGateway(gatewayId: string): Promise<GatewayRecord | undefined> {
     const params: GatewayIdParams = { gatewayId: gatewayId };
     const res = await this.request<Record<string, GatewayRecord>>('gateway.refresh', params);
+    return res.ok && res.data ? res.data['gateway'] : undefined;
+  }
+
+  async getGatewayDevices(gatewayId: string): Promise<GatewayDeviceList | undefined> {
+    const params: GatewayIdParams = { gatewayId: gatewayId };
+    const res = await this.request<GatewayDeviceList>('gateway.devices', params);
+    return res.ok ? res.data : undefined;
+  }
+
+  async selectGatewayDevices(gatewayId: string, deviceIds: string[]): Promise<GatewayRecord | undefined> {
+    const params: GatewaySelectParams = { gatewayId: gatewayId, deviceIds: deviceIds };
+    const res = await this.request<Record<string, GatewayRecord>>('gateway.selectDevices', params);
     return res.ok && res.data ? res.data['gateway'] : undefined;
   }
 

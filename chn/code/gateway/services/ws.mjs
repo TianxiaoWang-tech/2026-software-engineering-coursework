@@ -287,6 +287,18 @@ export class GatewayWsServer extends EventEmitter {
       const data = event.data ?? {};
       if (event.type === 'state_changed') {
         if (!this.app.permissions.canReadCapability(role, data.deviceId, data.capability)) return;
+      } else if (event.type === 'state_batch') {
+        if (!this.app.permissions.canReadDevice(role, data.deviceId)) return;
+        data.changes = (data.changes ?? []).filter((change) =>
+          this.app.permissions.canReadCapability(role, data.deviceId, change.capability));
+        if (data.changes.length === 0) return;
+        const visibleState = {};
+        for (const [capability, value] of Object.entries(data.state ?? {})) {
+          if (this.app.permissions.canReadCapability(role, data.deviceId, capability)) {
+            visibleState[capability] = value;
+          }
+        }
+        data.state = visibleState;
       } else if (event.type === 'availability') {
         if (!this.app.permissions.canReadDevice(role, data.deviceId)) return;
       } else if (event.type === 'alarm') {
@@ -303,11 +315,13 @@ export class GatewayWsServer extends EventEmitter {
         alarm: 'alarm.push',
         scene_executed: 'scene.executed',
         access_logged: 'access.logged',
+        state_batch: 'state.batch',
       }[event.type];
       if (!name) return;
       this.sendEnvelope(conn, `evt_${Date.now()}`, { event: name, at: event.at, data }, 'evt');
     };
-    const offs = ['state_changed', 'availability', 'alarm', 'scene_executed', 'access_logged'].map((t) => bus.on(t, forward));
+    const offs = ['state_batch', 'availability', 'alarm', 'scene_executed', 'access_logged']
+      .map((t) => bus.on(t, forward));
     conn.unsubscribe = () => offs.forEach((off) => off());
   }
 

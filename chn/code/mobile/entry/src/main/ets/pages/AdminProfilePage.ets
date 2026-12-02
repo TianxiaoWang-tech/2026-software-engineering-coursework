@@ -57,6 +57,12 @@ export struct AdminProfileTab {
     }
   }
 
+  private openDeviceSelection(g: GatewayRecord): void {
+    AppStorage.setOrCreate<string>('selectedGatewayId', g.id);
+    AppStorage.setOrCreate<string>('selectedGatewayName', g.name);
+    router.pushUrl({ url: 'pages/AdminGatewayDevicesPage' });
+  }
+
   async removeGateway(g: GatewayRecord): Promise<void> {
     const ok: boolean = await gateway.removeGateway(g.id);
     if (ok) {
@@ -103,6 +109,8 @@ export struct AdminProfileTab {
       }
       .width('100%')
       Row({ space: 8 }) {
+        Button('设备选择').fontSize(11).height(30).backgroundColor('#E8EEFC').fontColor(ACCENT)
+          .onClick(() => this.openDeviceSelection(g))
         Button('刷新').fontSize(11).height(30).backgroundColor('#E8EEFC').fontColor(ACCENT)
           .onClick(() => this.refreshGateway(g))
         Button('移除').fontSize(11).height(30).backgroundColor('#FEE4E2').fontColor('#B42318')

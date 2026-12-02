@@ -79,6 +79,8 @@ export class Registry {
       online: desc.online ?? false,
       onlineAt: this.now(),
       createdAt: this.now(),
+      stateRevision: 0,
+      updatedAt: this.now(),
     };
     this.devices.set(record.id, record);
 
@@ -186,10 +188,34 @@ export class Registry {
       this.bus.emit('availability', { deviceId, online: true });
     }
 
-    for (const change of changes) {
-      this.bus.emit('state_changed', { ...change, source });
+    if (changes.length > 0) {
+      device.stateRevision = (device.stateRevision ?? 0) + 1;
+      device.updatedAt = this.now();
+      const revision = device.stateRevision;
+      for (const change of changes) {
+        this.bus.emit('state_changed', { ...change, revision, updatedAt: device.updatedAt, source });
+      }
+      this.bus.emit('state_batch', {
+        deviceId,
+        revision,
+        updatedAt: device.updatedAt,
+        state: this.getState(deviceId),
+        changes,
+        source,
+      });
     }
     return changes;
+  }
+
+  /** 设备状态版本信息，用于快照、断线重连和缺口检测。 */
+  getDeviceMeta(deviceId) {
+    const device = this.getDevice(deviceId);
+    return {
+      revision: device.stateRevision ?? 0,
+      updatedAt: device.updatedAt ?? device.createdAt,
+      online: Boolean(device.online),
+      stale: this.now() - (device.updatedAt ?? device.createdAt) > this.staleMs,
+    };
   }
 
   /** 值校验与归一化：类型、范围、枚举（FR-1.8 / FR-3.7） */
@@ -265,8 +291,12 @@ export class Registry {
   /** 首屏所需的整体快照（对应 device.list 返回） */
   snapshot() {
     const states = {};
-    for (const d of this.devices.values()) states[d.id] = this.getState(d.id);
-    return { areas: this.listAreas(), devices: this.listDevices(), states };
+    const revisions = {};
+    for (const d of this.devices.values()) {
+      states[d.id] = this.getState(d.id);
+      revisions[d.id] = this.getDeviceMeta(d.id);
+    }
+    return { areas: this.listAreas(), devices: this.listDevices(), states, revisions };
   }
 }
 

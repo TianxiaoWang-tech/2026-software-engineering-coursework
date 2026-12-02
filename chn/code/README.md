@@ -125,6 +125,7 @@ node scripts/test-all.mjs
 | 普通用户端 | ✅ `MemberHomePage`：设备 / 自动化 / 我的，含权限说明与退出登录 |
 | 自动化详情 | ✅ `AdminAutomationDetailPage`：详情、修改触发方式/动作/启用状态/普通用户 ACL |
 | 成员角色 | ✅ 新建成员可选管理员 / 普通用户 / 访客只读 |
+| 网关推送 | ✅ 设备选择持久化、`state.batch` 版本号、`access.logged` 推送 |
 | TLS 实链路 | ⚠ 已留接口，测试用明文 + AEAD |
 | 开发板部署 | ⚠ 待硬件 |
 

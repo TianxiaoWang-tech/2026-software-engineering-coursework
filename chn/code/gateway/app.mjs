@@ -258,7 +258,11 @@ export class GatewayApp {
     if (savedGateways) {
       for (const g of savedGateways) {
         try {
-          await this.gateways.add({ endpoint: g.endpoint, name: g.name });
+          const restored = await this.gateways.add({ endpoint: g.endpoint, name: g.name });
+          if (Array.isArray(g.selectedDeviceIds)) {
+            const selection = await this.gateways.selectDevices(restored.id, g.selectedDeviceIds);
+            for (const deviceId of selection.removedDeviceIds) this.permissions.forgetDevice(deviceId);
+          }
         } catch (err) {
           this.logger.warn(`restore LAN gateway failed ${g.endpoint}: ${err.message}`);
         }

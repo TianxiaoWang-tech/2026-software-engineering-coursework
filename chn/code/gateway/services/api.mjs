@@ -38,6 +38,8 @@ const ADMIN_ONLY = new Set([
   'gateway.add',
   'gateway.remove',
   'gateway.refresh',
+  'gateway.devices',
+  'gateway.selectDevices',
   'automation.save',
   'automation.remove',
   'automation.toggle',
@@ -71,6 +73,8 @@ export class ApiService {
       'gateway.add': this.gatewayAdd,
       'gateway.remove': this.gatewayRemove,
       'gateway.refresh': this.gatewayRefresh,
+      'gateway.devices': this.gatewayDevices,
+      'gateway.selectDevices': this.gatewaySelectDevices,
       'state.get': this.stateGet,
       'climate.profile': this.climateProfile,
       'control.set': this.controlSet,
@@ -228,6 +232,37 @@ export class ApiService {
     const gateway = await this.app.gateways.refresh(gatewayId, { restoreRemoved: true });
     this.app.recordAudit({ userId: session.userId, action: 'gateway.refresh', target: gatewayId, result: 'success' });
     return { gateway };
+  }
+
+  async gatewayDevices({ gatewayId }) {
+    const gateway = this.app.gateways.get(gatewayId);
+    const descriptors = await gateway.driver.refresh();
+    const selected = new Set(gateway.selectedDeviceIds ?? gateway.deviceIds);
+    return {
+      selectedDeviceIds: [...selected],
+      devices: descriptors.map((d) => ({
+        id: d.id,
+        name: d.name ?? d.id,
+        category: d.category ?? 'sensor',
+        selected: selected.has(d.id),
+        imported: this.app.registry.hasDevice(d.id),
+      })),
+    };
+  }
+
+  async gatewaySelectDevices({ gatewayId, deviceIds }, session) {
+    if (!Array.isArray(deviceIds)) {
+      throw new AppError('deviceIds 必须是数组', { code: ErrorCode.BAD_PARAMS });
+    }
+    const result = await this.app.gateways.selectDevices(gatewayId, deviceIds);
+    for (const deviceId of result.removedDeviceIds) this.app.permissions.forgetDevice(deviceId);
+    this.app.recordAudit({
+      userId: session.userId,
+      action: 'gateway.selectDevices',
+      target: gatewayId,
+      result: 'success',
+    });
+    return { gateway: result.gateway, removedDeviceIds: result.removedDeviceIds };
   }
 
   async sceneList(_params, session) {

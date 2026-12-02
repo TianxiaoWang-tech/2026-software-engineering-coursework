@@ -40,7 +40,7 @@ export class GatewayService {
    * 添加一个局域网网关/设备。
    * @param {{ endpoint: string, name?: string }} input
    */
-  async add({ endpoint, name, restoreRemoved = false, expectedKind = null } = {}) {
+  async add({ endpoint, name, restoreRemoved = false, expectedKind = null, selectedDeviceIds = null } = {}) {
     if (!endpoint) throw new AppError('endpoint is required', { code: ErrorCode.BAD_PARAMS });
     const driver = new LanDriver({
       endpoint,
@@ -56,7 +56,12 @@ export class GatewayService {
         throw new AppError(`该地址已接入: ${driver.endpoint}`, { code: ErrorCode.BAD_PARAMS });
       }
       if (name) existing.name = name;
-      return this.refresh(existing.id, { restoreRemoved: true });
+      await this.refresh(existing.id, { restoreRemoved: true });
+      if (Array.isArray(selectedDeviceIds)) {
+        const result = await this.selectDevices(existing.id, selectedDeviceIds);
+        return result.gateway;
+      }
+      return this.toPublic(existing);
     }
 
     if (this.devices.drivers.has(driver.id)) {
@@ -105,8 +110,19 @@ export class GatewayService {
       throw new AppError('设备已被其他网关占用，不能重复接入', { code: ErrorCode.BAD_PARAMS });
     }
 
+    const allIds = descriptors.map((d) => d.id);
+    const selected = Array.isArray(selectedDeviceIds)
+      ? [...new Set(selectedDeviceIds.filter((id) => allIds.includes(id)))]
+      : allIds;
+    if (selected.length === 0) {
+      await driver.stop();
+      this.devices.unregisterDriver(driver.id);
+      throw new AppError('至少选择一台设备', { code: ErrorCode.BAD_PARAMS });
+    }
+    const selectedSet = new Set(selected);
+
     // 管理员主动添加网关时，允许恢复之前删除的设备。
-    if (restoreRemoved) this.clearRemoved(descriptors.map((d) => d.id));
+    if (restoreRemoved) this.clearRemoved(selected);
 
     const gateway = {
       id: driver.id,
@@ -116,11 +132,13 @@ export class GatewayService {
       type: 'lan',
       online: true,
       deviceIds: [],
+      selectedDeviceIds: selected.slice(),
       createdAt: this.now(),
       driver,
     };
 
     for (const descriptor of descriptors) {
+      if (!selectedSet.has(descriptor.id)) continue;
       try {
         const record = await this.addDescriptor(descriptor);
         if (record && !gateway.deviceIds.includes(record.id)) gateway.deviceIds.push(record.id);
@@ -160,8 +178,13 @@ export class GatewayService {
   async refresh(gatewayId, { restoreRemoved = false } = {}) {
     const gateway = this.get(gatewayId);
     const descriptors = await gateway.driver.refresh();
-    if (restoreRemoved) this.clearRemoved(descriptors.map((d) => d.id));
-    const nextIds = new Set(descriptors.map((d) => d.id));
+    const allIds = descriptors.map((d) => d.id);
+    const selected = Array.isArray(gateway.selectedDeviceIds)
+      ? gateway.selectedDeviceIds.filter((id) => allIds.includes(id))
+      : allIds;
+    gateway.selectedDeviceIds = selected;
+    if (restoreRemoved) this.clearRemoved(selected);
+    const nextIds = new Set(selected);
 
     gateway.deviceIds = [...new Set(gateway.deviceIds)];
     for (const deviceId of [...gateway.deviceIds]) {
@@ -175,6 +198,7 @@ export class GatewayService {
     }
 
     for (const descriptor of descriptors) {
+      if (!nextIds.has(descriptor.id)) continue;
       if (this.registry.hasDevice(descriptor.id)) continue;
       try {
         const record = await this.addDescriptor(descriptor);
@@ -191,6 +215,47 @@ export class GatewayService {
     gateway.updatedAt = this.now();
     this.bus.emit('gateway_updated', { gatewayId });
     return this.toPublic(gateway);
+  }
+
+  /**
+   * 管理员修改设备选择：选中则接入，取消则从中心网关移除。
+   * 设备网关仍可能继续推送该设备，中心网关通过 selectedDeviceIds 过滤。
+   */
+  async selectDevices(gatewayId, deviceIds = []) {
+    const gateway = this.get(gatewayId);
+    const descriptors = await gateway.driver.refresh();
+    const allIds = new Set(descriptors.map((d) => d.id));
+    const selected = [...new Set(deviceIds.filter((id) => allIds.has(id)))];
+    const selectedSet = new Set(selected);
+    const removedDeviceIds = [];
+
+    for (const deviceId of [...new Set(gateway.deviceIds)]) {
+      if (selectedSet.has(deviceId)) continue;
+      const device = this.registry.devices.get(deviceId);
+      if (device && device.driver === gateway.driver.id) {
+        await this.devices.removeDevice(deviceId);
+        removedDeviceIds.push(deviceId);
+      }
+    }
+
+    this.clearRemoved(selected);
+    for (const descriptor of descriptors) {
+      if (!selectedSet.has(descriptor.id)) continue;
+      if (this.registry.hasDevice(descriptor.id)) continue;
+      try {
+        const record = await this.addDescriptor(descriptor);
+        if (record && !gateway.deviceIds.includes(record.id)) gateway.deviceIds.push(record.id);
+      } catch (err) {
+        this.logger?.warn(`gateway ${gatewayId} select add failed ${descriptor.id}: ${err.message}`);
+      }
+    }
+
+    gateway.selectedDeviceIds = selected;
+    gateway.deviceIds = [...new Set(gateway.deviceIds)]
+      .filter((id) => selectedSet.has(id) && this.registry.hasDevice(id));
+    gateway.updatedAt = this.now();
+    this.bus.emit('gateway_updated', { gatewayId });
+    return { gateway: this.toPublic(gateway), removedDeviceIds };
   }
 
   /**
@@ -261,6 +326,7 @@ export class GatewayService {
       type: gateway.type,
       online: devices.some((d) => d.online),
       deviceIds: [...gateway.deviceIds],
+      selectedDeviceIds: [...(gateway.selectedDeviceIds ?? gateway.deviceIds)],
       deviceCount: devices.length,
       onlineCount: devices.filter((d) => d.online).length,
       createdAt: gateway.createdAt,
@@ -272,6 +338,7 @@ export class GatewayService {
       name: g.name,
       endpoint: g.endpoint,
       type: g.type,
+      selectedDeviceIds: [...(g.selectedDeviceIds ?? [])],
     }));
   }
 

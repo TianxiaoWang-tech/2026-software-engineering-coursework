@@ -189,7 +189,8 @@ test('ws: 客户端收到状态推送事件', async () => {
     await delay(120);
 
     assert.ok(events.length > 0, '应收到推送');
-    assert.equal(events[0].event, 'state.changed');
+    assert.equal(events[0].event, 'state.batch');
+    assert.equal(typeof events[0].data.revision, 'number');
   } finally {
     client.close();
     await ws.close();

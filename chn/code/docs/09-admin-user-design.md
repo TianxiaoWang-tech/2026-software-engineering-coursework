@@ -40,6 +40,19 @@ Node 中心网关（gateway/）
 4. 设备接入与协议解析放在 Driver；权限与业务放在 Service/API。
 5. 先跑通自建 LAN 模拟器，再实现 HA WebSocket 适配器。
 
+### 2.1 状态推送与设备选择
+
+```text
+设备 → 设备网关 → 中心网关 → WebSocket → App
+```
+
+- App 不直接连接设备；初始使用 `device.list` 快照，之后消费网关推送；
+- 中心网关按网关记录中的 `selectedDeviceIds` 只接入选中的设备；
+- 管理员在“我的 → 网关 → 设备选择”修改选择，未选设备从中心网关移除；
+- 设备状态变化推送 `state.batch`，包含 `deviceId`、`revision`、`updatedAt`、`changes` 和当前 `state`；
+- 开锁记录通过 `access.logged` 推送，App 不本地写权威记录；
+- 设备选择持久化在网关状态文件，重启后恢复。
+
 ## 3. 数据模型
 
 ### 3.1 角色
