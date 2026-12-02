@@ -274,8 +274,9 @@ access.open           校验设备可见 + lock 控制权 + confirm
   - “设置”按钮：遍历 `role=setting` 能力，动态渲染开关/滑杆/枚举；
   - 权限区：设备对普通用户可见开关、每个 `role=control` 能力的可见/可控复选框；
   - 删除设备/网关。
-- `AdminAutomationPage.ets`：列表、新建/编辑/删除、可见性。
-- `AdminMembersPage.ets`：成员列表、创建、重置密码、删除、角色。
+- `AdminAutomationPage.ets`：列表、新建/删除、启用开关、普通用户可见/可运行。
+- `AdminAutomationDetailPage.ets`：自动化详情页，可修改名称、触发方式、时间、动作、启用状态和 ACL。
+- `AdminMembersPage.ets`：成员列表、创建（管理员/普通用户/访客）、重置密码、删除、角色切换。
 - `AdminProfilePage.ets`：网关信息、HA 连接配置、退出登录。
 
 普通用户 Shell：

@@ -39,7 +39,7 @@ export struct AdminMembersTab {
     }
   }
 
-  async create(): Promise<void> {
+  async createMember(): Promise<void> {
     if (this.newName.trim().length === 0 || this.newPassword.length < 6) {
       promptAction.showToast({ message: '用户名不能为空，口令至少 6 位' });
       return;
@@ -58,8 +58,26 @@ export struct AdminMembersTab {
     }
   }
 
+  private roleLabel(role: Role): string {
+    if (role === 'admin') return '管理员';
+    if (role === 'guest') return '访客（只读）';
+    return '普通用户';
+  }
+
+  private roleActionLabel(role: Role): string {
+    if (role === 'admin') return '降为普通用户';
+    if (role === 'member') return '设为访客';
+    return '升为管理员';
+  }
+
+  private nextRole(role: Role): Role {
+    if (role === 'admin') return 'member';
+    if (role === 'member') return 'guest';
+    return 'admin';
+  }
+
   async toggleRole(m: MemberRecord): Promise<void> {
-    const nextRole: Role = m.role === 'admin' ? 'member' : 'admin';
+    const nextRole: Role = this.nextRole(m.role);
     const updated: MemberRecord | undefined = await gateway.updateMember(
       m.id, nextRole, m.displayName ?? m.name, m.enabled);
     if (updated) {
@@ -110,21 +128,21 @@ export struct AdminMembersTab {
         Column({ space: 2 }) {
           Text(m.displayName && m.displayName.length > 0 ? m.displayName : m.name)
             .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
-          Text(`${m.name} · ${m.role === 'admin' ? '管理员' : '普通用户'} · ${m.enabled ? '启用' : '禁用'}`)
+          Text(`${m.name} · ${this.roleLabel(m.role)} · ${m.enabled ? '启用' : '禁用'}`)
             .fontSize(11).fontColor('#8A94A6')
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
-        Text(m.role === 'admin' ? '管理员' : '成员')
+        Text(this.roleLabel(m.role))
           .fontSize(10)
-          .fontColor(m.role === 'admin' ? '#B42318' : '#1D9A6C')
-          .backgroundColor(m.role === 'admin' ? '#FEE4E2' : '#E8F6F0')
+          .fontColor(m.role === 'admin' ? '#B42318' : (m.role === 'guest' ? '#5A6476' : '#1D9A6C'))
+          .backgroundColor(m.role === 'admin' ? '#FEE4E2' : (m.role === 'guest' ? '#E5E7EB' : '#E8F6F0'))
           .padding({ left: 8, right: 8, top: 3, bottom: 3 })
           .borderRadius(8)
       }
       .width('100%')
       Row({ space: 8 }) {
-        Button(m.role === 'admin' ? '降为成员' : '升为管理员')
+        Button(this.roleActionLabel(m.role))
           .fontSize(11).height(30).backgroundColor('#E8EEFC').fontColor(ACCENT)
           .onClick(() => this.toggleRole(m))
         Button(m.enabled ? '禁用' : '启用')
@@ -175,10 +193,14 @@ export struct AdminMembersTab {
           .backgroundColor(this.newRole === 'admin' ? ACCENT : '#E8EEFC')
           .fontColor(this.newRole === 'admin' ? '#FFFFFF' : ACCENT)
           .onClick(() => (this.newRole = 'admin'))
+        Button('访客').fontSize(12).height(32)
+          .backgroundColor(this.newRole === 'guest' ? ACCENT : '#E8EEFC')
+          .fontColor(this.newRole === 'guest' ? '#FFFFFF' : ACCENT)
+          .onClick(() => (this.newRole = 'guest'))
       }
       .width('100%')
       Row({ space: 8 }) {
-        Button('创建').layoutWeight(1).height(40).backgroundColor(ACCENT).onClick(() => this.create())
+        Button('创建').layoutWeight(1).height(40).backgroundColor(ACCENT).onClick(() => this.createMember())
         Button('取消').layoutWeight(1).height(40).backgroundColor('#E8EEFC').fontColor(ACCENT)
           .onClick(() => (this.showForm = false))
       }

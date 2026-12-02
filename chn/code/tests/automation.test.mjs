@@ -12,6 +12,52 @@ import { createLogger } from '../gateway/core/log.mjs';
 const silent = createLogger({ level: 'silent' });
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
+test('automation: 可按 id 修改已有自动化', async () => {
+  const app = new GatewayApp({ logger: silent });
+  await app.start({ withMqtt: false });
+  const api = new ApiService({ app });
+  try {
+    const login = await api.call({ method: 'auth.login', params: { name: 'admin', password: 'admin12345' } });
+    const token = login.data.token;
+    const base = {
+      id: 'auto-edit-test',
+      name: '编辑前',
+      trigger: { kind: 'time', at: '21:00' },
+      conditions: [],
+      actions: [{ deviceId: 'sim-light-living', capability: 'switch', value: true }],
+      enabled: true,
+    };
+    await api.call({ method: 'automation.save', token, params: { automation: base } });
+
+    await api.call({
+      method: 'automation.save',
+      token,
+      params: {
+        automation: {
+          ...base,
+          name: '编辑后',
+          trigger: { kind: 'manual' },
+          actions: [
+            { deviceId: 'sim-light-living', capability: 'switch', value: false },
+            { deviceId: 'sim-light-bedroom', capability: 'brightness', value: 42 },
+          ],
+          enabled: false,
+        },
+      },
+    });
+
+    const list = await api.call({ method: 'automation.list', token });
+    const records = list.data.automations.filter((a) => a.id === 'auto-edit-test');
+    assert.equal(records.length, 1);
+    assert.equal(records[0].name, '编辑后');
+    assert.equal(records[0].trigger.kind, 'manual');
+    assert.equal(records[0].enabled, false);
+    assert.equal(records[0].actions.length, 2);
+  } finally {
+    await app.stop();
+  }
+});
+
 test('automation: 立即执行会按顺序执行动作', async () => {
   const app = new GatewayApp({ logger: silent });
   await app.start({ withMqtt: false });

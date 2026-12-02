@@ -9,6 +9,7 @@
     "pages/AdminHomePage",
     "pages/MemberHomePage",
     "pages/AddGatewayPage",
-    "pages/AdminDeviceDetailPage"
+    "pages/AdminDeviceDetailPage",
+    "pages/AdminAutomationDetailPage"
   ]
 }

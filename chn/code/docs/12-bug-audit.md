@@ -214,8 +214,8 @@
 ## 3. 重检结果
 
 ```text
-tests 72
-pass 72
+tests 74
+pass 74
 fail 0
 ```
 

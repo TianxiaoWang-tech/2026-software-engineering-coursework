@@ -4,6 +4,7 @@
  */
 
 import { promptAction } from '@kit.ArkUI';
+import { router } from '@kit.ArkUI';
 import { gateway } from '../net/GatewayClient';
 import { AutomationRecord, CapabilityDescriptor, DeviceListResult, DeviceRecord, StateMap } from '../model/Types';
 
@@ -176,6 +177,11 @@ export struct AdminAutomationTab {
     this.reload();
   }
 
+  private openDetail(a: AutomationRecord): void {
+    AppStorage.setOrCreate<string>('selectedAutomationId', a.id);
+    router.pushUrl({ url: 'pages/AdminAutomationDetailPage' });
+  }
+
   private aclVisible(a: AutomationRecord): boolean {
     return a.acl ? a.acl.visibleToMembers : true;
   }
@@ -222,6 +228,8 @@ export struct AdminAutomationTab {
       .width('100%')
       Row({ space: 8 }) {
         Text(`${(a.actions ?? []).length} 个动作`).fontSize(11).fontColor('#8A94A6').layoutWeight(1)
+        Button('详情 / 编辑').fontSize(11).height(28).backgroundColor('#E8EEFC').fontColor(ACCENT)
+          .onClick(() => this.openDetail(a))
         Button('立即执行').fontSize(11).height(28).backgroundColor('#E8EEFC').fontColor(ACCENT)
           .onClick(() => this.runNow(a))
         Button('删除').fontSize(11).height(28).backgroundColor('#FEE4E2').fontColor('#B42318')

@@ -302,6 +302,39 @@ test('members: 创建、改角色、重置密码与会话吊销', async () => {
   }
 });
 
+test('members: 新建成员可选择访客角色', async () => {
+  const { app, api } = await makeStack();
+  try {
+    const admin = await login(api, 'admin', 'admin12345');
+    const created = await api.call({
+      method: 'member.create',
+      token: admin,
+      params: { name: 'carol', password: 'carol12345', role: 'guest', displayName: 'Carol' },
+    });
+    assert.equal(created.data.member.role, 'guest');
+
+    const carol = await login(api, 'carol', 'carol12345');
+    const me = await api.call({ method: 'auth.me', token: carol });
+    assert.equal(me.data.user.role, 'guest');
+
+    const list = await api.call({ method: 'device.list', token: carol });
+    const light = list.data.devices.find((d) => d.id === 'sim-light-living');
+    assert.ok(light);
+    assert.equal(light.capabilities.find((c) => c.kind === 'switch').allowed, false);
+
+    await assert.rejects(
+      () => api.call({
+        method: 'control.set',
+        token: carol,
+        params: { deviceId: 'sim-light-living', capability: 'switch', value: true },
+      }),
+      (e) => e.code === 'FORBIDDEN' && e.message.includes('访客'),
+    );
+  } finally {
+    await app.stop();
+  }
+});
+
 test('members: 不能删除自己，也不能删除最后一个管理员', async () => {
   const { app, api } = await makeStack();
   try {
