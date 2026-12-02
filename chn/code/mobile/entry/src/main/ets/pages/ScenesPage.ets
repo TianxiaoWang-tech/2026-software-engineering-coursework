@@ -55,6 +55,7 @@ struct ScenesPage {
   }
 
   private runLabel(s: SceneView): string {
+    if (gateway.role === 'guest') return '访客只读';
     if (this.running === s.id) return '执行中…';
     if (!s.enabled) return '已停用';
     if (!s.allowedToRun) return '权限不足';
@@ -63,6 +64,10 @@ struct ScenesPage {
 
   async run(id: string): Promise<void> {
     if (this.running !== '') return;
+    if (gateway.role === 'guest') {
+      promptAction.showToast({ message: '权限不足：访客为只读角色' });
+      return;
+    }
     const scene: SceneView | undefined = this.scenes.find((s: SceneView): boolean => s.id === id);
     if (!scene) return;
     if (!scene.enabled) {

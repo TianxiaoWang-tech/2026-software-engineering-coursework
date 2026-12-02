@@ -74,7 +74,8 @@ export class SessionStore {
   /** 权限判定：越权抛 FORBIDDEN，由上层记审计（FR-4.5） */
   requireRole(session, minRole) {
     if ((ROLE_RANK[session.role] ?? 0) < (ROLE_RANK[minRole] ?? 99)) {
-      throw new AppError('权限不足', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
+      const who = session.role === 'guest' ? '访客为只读角色' : `当前角色 ${session.role}`;
+      throw new AppError(`权限不足：${who}，不能执行该操作`, { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
     }
     return session;
   }

@@ -99,11 +99,20 @@ struct MemberHomePage {
     return '在线';
   }
 
+  private isGuest(): boolean {
+    return gateway.role === 'guest';
+  }
+
+  private roleLabel(): string {
+    return this.isGuest() ? '访客（只读）' : '普通用户';
+  }
+
   private hasControl(d: DeviceRecord): boolean {
-    return d.capabilities.some((c) => c.writable && c.allowed !== false);
+    return !this.isGuest() && d.capabilities.some((c) => c.writable && c.allowed !== false);
   }
 
   private controlLabel(d: DeviceRecord): string {
+    if (this.isGuest()) return '只读';
     if (d.category === 'sensor') return '仅查看';
     return this.hasControl(d) ? '可控' : '权限不足';
   }
@@ -132,6 +141,10 @@ struct MemberHomePage {
   }
 
   async runScene(s: SceneRecord): Promise<void> {
+    if (this.isGuest()) {
+      promptAction.showToast({ message: '权限不足：访客为只读角色' });
+      return;
+    }
     if (!s.enabled) {
       promptAction.showToast({ message: '该场景已被管理员停用' });
       return;
@@ -152,6 +165,10 @@ struct MemberHomePage {
   }
 
   async runAutomation(a: AutomationRecord): Promise<void> {
+    if (this.isGuest()) {
+      promptAction.showToast({ message: '权限不足：访客为只读角色' });
+      return;
+    }
     if (!a.enabled) {
       promptAction.showToast({ message: '该自动化已被管理员停用' });
       return;
@@ -239,7 +256,7 @@ struct MemberHomePage {
       Column({ space: 3 }) {
         Row() {
           Text('我的家').fontSize(24).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').layoutWeight(1)
-          Text('普通用户').fontSize(11).fontColor('#FFFFFF')
+          Text(this.roleLabel()).fontSize(11).fontColor('#FFFFFF')
             .padding({ left: 10, right: 10, top: 5, bottom: 5 })
             .backgroundColor('#33FFFFFF')
             .borderRadius(10)
@@ -310,10 +327,13 @@ struct MemberHomePage {
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
-            Button(s.allowedToRun === false ? '权限不足' : (s.enabled ? '执行' : '已停用'))
+            Button(this.isGuest() ? '访客只读'
+              : (s.allowedToRun === false ? '权限不足' : (s.enabled ? '执行' : '已停用')))
               .fontSize(12).height(32)
-              .backgroundColor(s.allowedToRun === false ? '#FEE4E2' : (s.enabled ? ACCENT : '#E5E7EB'))
-              .fontColor(s.allowedToRun === false ? '#B42318' : (s.enabled ? '#FFFFFF' : '#8A94A6'))
+              .backgroundColor(this.isGuest() ? '#E5E7EB'
+                : (s.allowedToRun === false ? '#FEE4E2' : (s.enabled ? ACCENT : '#E5E7EB')))
+              .fontColor(this.isGuest() ? '#8A94A6'
+                : (s.allowedToRun === false ? '#B42318' : (s.enabled ? '#FFFFFF' : '#8A94A6')))
               .onClick(() => this.runScene(s))
           }
           .width('92%').padding(13).backgroundColor(CARD).borderRadius(12)
@@ -333,10 +353,13 @@ struct MemberHomePage {
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
-            Button(a.allowedToRun === false ? '权限不足' : (a.enabled ? '立即执行' : '已停用'))
+            Button(this.isGuest() ? '访客只读'
+              : (a.allowedToRun === false ? '权限不足' : (a.enabled ? '立即执行' : '已停用')))
               .fontSize(12).height(32)
-              .backgroundColor(a.allowedToRun === false ? '#FEE4E2' : (a.enabled ? ACCENT : '#E5E7EB'))
-              .fontColor(a.allowedToRun === false ? '#B42318' : (a.enabled ? '#FFFFFF' : '#8A94A6'))
+              .backgroundColor(this.isGuest() ? '#E5E7EB'
+                : (a.allowedToRun === false ? '#FEE4E2' : (a.enabled ? ACCENT : '#E5E7EB')))
+              .fontColor(this.isGuest() ? '#8A94A6'
+                : (a.allowedToRun === false ? '#B42318' : (a.enabled ? '#FFFFFF' : '#8A94A6')))
               .onClick(() => this.runAutomation(a))
           }
           .width('92%').padding(13).backgroundColor(CARD).borderRadius(12)
@@ -345,9 +368,13 @@ struct MemberHomePage {
           Text('暂无可见自动化').fontSize(12).fontColor('#8A94A6').width('92%')
         }
 
-        Text('普通用户只能查看和执行管理员开放的自动化；创建、删除请使用管理员账号。')
+        Text(this.isGuest()
+          ? '访客账号只能查看，不能执行场景或自动化。'
+          : '普通用户只能查看和执行管理员开放的自动化；创建、删除请使用管理员账号。')
           .fontSize(11).fontColor('#9AA3B2').width('92%').margin({ top: 10, bottom: 4 })
-        Text('标记“权限不足”的条目仍可点击，会提示具体原因，请联系管理员在“自动化”页开启。')
+        Text(this.isGuest()
+          ? '如需控制设备，请退出后使用 member 或 admin 登录。'
+          : '标记“权限不足”的条目仍可点击，会提示具体原因，请联系管理员在“自动化”页开启。')
           .fontSize(11).fontColor('#9AA3B2').width('92%').margin({ bottom: 20 })
       }
       .width('100%')
@@ -367,7 +394,7 @@ struct MemberHomePage {
         Column({ space: 4 }) {
           Text(gateway.currentDisplayName.length > 0 ? gateway.currentDisplayName : gateway.currentUserName)
             .fontSize(20).fontWeight(FontWeight.Bold).fontColor('#1F2937')
-          Text(`${gateway.currentUserName} · 普通用户`).fontSize(12).fontColor('#8A94A6')
+          Text(`${gateway.currentUserName} · ${this.roleLabel()}`).fontSize(12).fontColor('#8A94A6')
           Text('仅显示管理员授权的设备、控制项、场景和自动化').fontSize(11).fontColor('#9AA3B2')
             .margin({ top: 6 })
         }
@@ -376,12 +403,19 @@ struct MemberHomePage {
 
         Column({ space: 5 }) {
           Text('权限说明').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
-          Text('设备：只能看到管理员开放给你的设备；控制项（开关、亮度、温度等）逐项授权。')
-            .fontSize(11).fontColor('#5A6476')
-          Text('自动化：管理员决定是否可见、是否允许普通用户手动执行。')
-            .fontSize(11).fontColor('#5A6476')
-          Text('如操作时提示“权限不足”，说明管理员尚未授予对应能力。')
-            .fontSize(11).fontColor('#B42318')
+          if (this.isGuest()) {
+            Text('当前是访客账号，只能查看设备和状态，不能控制设备、执行场景或自动化。')
+              .fontSize(11).fontColor('#B42318')
+            Text('如需控制设备，请退出后使用普通用户 member 或管理员账号登录。')
+              .fontSize(11).fontColor('#5A6476')
+          } else {
+            Text('设备：只能看到管理员开放给你的设备；控制项（开关、亮度、温度等）逐项授权。')
+              .fontSize(11).fontColor('#5A6476')
+            Text('自动化：管理员决定是否可见、是否允许普通用户手动执行。')
+              .fontSize(11).fontColor('#5A6476')
+            Text('如操作时提示“权限不足”，说明管理员尚未授予对应能力。')
+              .fontSize(11).fontColor('#B42318')
+          }
         }
         .alignItems(HorizontalAlign.Start)
         .width('92%').padding(16).backgroundColor(CARD).borderRadius(16)

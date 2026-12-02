@@ -136,6 +136,39 @@ test('acl: 自动化默认对普通用户可见但不可运行，管理员可逐
   }
 });
 
+test('acl: 访客始终只读，不能借用普通用户的设备/场景/自动化权限', async () => {
+  const { app, api } = await makeStack();
+  try {
+    const guest = await login(api, 'guest', 'guest12345');
+    const list = await api.call({ method: 'device.list', token: guest });
+    const light = list.data.devices.find((d) => d.id === 'sim-light-living');
+    assert.ok(light);
+    for (const cap of light.capabilities.filter((c) => c.writable)) {
+      assert.equal(cap.allowed, false);
+    }
+
+    await assert.rejects(
+      () => api.call({
+        method: 'control.set',
+        token: guest,
+        params: { deviceId: 'sim-light-living', capability: 'switch', value: true },
+      }),
+      (e) => e.code === 'FORBIDDEN' && e.message.includes('访客'),
+    );
+
+    const automations = await api.call({ method: 'automation.list', token: guest });
+    for (const automation of automations.data.automations) {
+      assert.equal(automation.allowedToRun, false);
+    }
+    const scenes = await api.call({ method: 'scene.list', token: guest });
+    for (const scene of scenes.data.scenes) {
+      assert.equal(scene.allowedToRun, false);
+    }
+  } finally {
+    await app.stop();
+  }
+});
+
 test('acl: 管理员可一键恢复设备默认权限', async () => {
   const { app, api } = await makeStack();
   try {

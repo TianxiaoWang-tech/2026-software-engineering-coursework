@@ -97,6 +97,8 @@ export class PermissionService {
 
   canControl(role, deviceId, capability) {
     if (this.isAdmin(role)) return true;
+    // 访客永远是只读角色，不能借用普通用户的 ACL。
+    if (role !== 'member') return false;
     const device = this.registry.devices.get(deviceId);
     if (!device) return false;
     const acl = this.ensureDevice(device);
@@ -144,7 +146,8 @@ export class PermissionService {
       };
     }
 
-    const controls = new Set(acl.memberControls);
+    const isMember = role === 'member';
+    const controls = new Set(isMember ? acl.memberControls : []);
     const capabilities = device.capabilities
       .filter((cap) => cap.role !== 'setting')
       .map((cap) => ({
@@ -220,7 +223,7 @@ export class PermissionService {
     if (!this.isAdmin(role) && !acl.visibleToMembers) return null;
     return this.isAdmin(role)
       ? { ...automation, acl: { ...acl } }
-      : { ...automation, acl: undefined, allowedToRun: acl.runnableByMembers };
+      : { ...automation, acl: undefined, allowedToRun: this.canRunAutomation(role, automation.id) };
   }
 
   ensureScene(scene) {
@@ -241,17 +244,19 @@ export class PermissionService {
     if (!this.isAdmin(role) && !acl.visibleToMembers) return null;
     return this.isAdmin(role)
       ? { ...scene, acl: { ...acl } }
-      : { ...scene, acl: undefined, allowedToRun: acl.runnableByMembers };
+      : { ...scene, acl: undefined, allowedToRun: this.canRunScene(role, scene.id) };
   }
 
   canRunScene(role, sceneId) {
     if (this.isAdmin(role)) return true;
+    if (role !== 'member') return false;
     const acl = this.sceneAcl.get(sceneId);
     return Boolean(acl?.visibleToMembers && acl?.runnableByMembers);
   }
 
   canRunAutomation(role, automationId) {
     if (this.isAdmin(role)) return true;
+    if (role !== 'member') return false;
     const acl = this.automationAcl.get(automationId);
     return Boolean(acl?.visibleToMembers && acl?.runnableByMembers);
   }

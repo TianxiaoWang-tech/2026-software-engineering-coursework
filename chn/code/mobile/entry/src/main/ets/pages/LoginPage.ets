@@ -34,7 +34,8 @@ struct LoginPage {
       const ok = await gateway.login(this.user, this.password);
       if (ok) {
         AppStorage.setOrCreate<string>('gatewayHost', this.host.trim());
-        this.status = gateway.isAdmin ? '登录成功（管理员）' : '登录成功（普通用户）';
+        this.status = gateway.isAdmin ? '登录成功（管理员）'
+          : (gateway.role === 'guest' ? '登录成功（访客，只读）' : '登录成功（普通用户）');
         router.replaceUrl({ url: gateway.isAdmin ? 'pages/AdminHomePage' : 'pages/MemberHomePage' });
       } else {
         this.status = '登录失败';
