@@ -6,6 +6,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { MqttBroker } from '../gateway/drivers/mqtt/broker.mjs';
 import { GatewayApp } from '../gateway/app.mjs';
@@ -154,6 +157,54 @@ test('e2e: Broker 重启后网关和模拟器重连并恢复灯态，忽略保�
     await app.stop();
     await sim.stop();
     await broker.close();
+  }
+});
+
+test('e2e: Broker 停机期间的定时亮灯在恢复后自动补发', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'a9-mqtt-recovery-'));
+  let broker = new MqttBroker({ port: 0 });
+  const { port } = await broker.listen();
+  const deviceId = 'mqtt-light-1';
+  const sim = new DeviceSimulator({ port, devices: demoDevices().filter(device => device.id === deviceId) });
+  let at = new Date(2026, 11, 2, 18, 59).getTime();
+  const config = {
+    mqtt: { enabled: true, host: '127.0.0.1', port },
+    persistenceFile: join(dir, 'state.json'),
+    keystore: { file: join(dir, 'keys.json'), passphrase: 'test-passphrase' },
+  };
+  let app = new GatewayApp({ logger: silent, config, now: () => at });
+  try {
+    await sim.start();
+    await app.start();
+    app.automations.save({
+      id: 'broker-recovery-light',
+      name: '测试定时亮灯',
+      trigger: { kind: 'time', at: '19:00' },
+      actions: [{ deviceId, capability: 'switch', value: true }],
+    });
+    await broker.close();
+    assert.ok(await waitFor(() => app.registry.getDevice(deviceId).online === false));
+    at += 60_000;
+    await app.automations.tick();
+    assert.equal(sim.stateOf(deviceId).switch, false);
+    assert.equal(app.automations.offlineQueue.toJSON().length, 1);
+    await app.stop();
+    app = new GatewayApp({ logger: silent, config, now: () => at });
+    await app.start();
+    assert.equal((await app.control.control({ deviceId: 'sim-light-living', capability: 'switch', value: true })).ok, true);
+    assert.equal(app.automations.offlineQueue.toJSON().length, 1);
+    at += 60_000;
+    broker = new MqttBroker({ port });
+    await broker.listen();
+    assert.ok(await waitFor(() => app.registry.getState(deviceId).switch === true, { timeoutMs: 5000 }));
+    assert.equal(sim.stateOf(deviceId).switch, true);
+    assert.equal(app.audit.filter(item => item.action === 'automation.retry' && item.result === 'success').length, 1);
+  } finally {
+    await app.stop();
+    await sim.stop();
+    await broker.close();
+    await Promise.all([config.keystore.file, config.persistenceFile].map(file => rm(file, { force: true })));
+    await rmdir(dir);
   }
 });
 
