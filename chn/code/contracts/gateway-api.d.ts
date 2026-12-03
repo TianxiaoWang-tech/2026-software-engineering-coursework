@@ -68,6 +68,8 @@ export type RequestMethod =
   | 'automation.run'
   | 'access.open'
   | 'access.logs'
+  | 'audit.list'
+  | 'audit.export'
   | 'ops.selfCheck';
 
 export interface Request<T = unknown> {
@@ -142,6 +144,13 @@ export interface SceneRunResult { sceneId: string; results: Array<{ action: stri
 export interface AccessOpenParams { deviceId: DeviceId; /** 二次确认口令或 PIN */ confirm: string }
 export interface AccessOpenResult extends OperationResult { logId?: string }
 
+/** 毫秒时间戳，包含 from，不包含 to。 */
+export interface AuditRange { from?: number; to?: number }
+export interface AuditPageParams extends AuditRange { limit?: number; beforeId?: string }
+export interface AuditPageResult { logs: unknown[]; nextBeforeId?: string }
+export interface AuditExportParams extends AuditRange { kind?: 'audit' | 'access' }
+export interface AuditExportResult { format: 'jsonl'; count: number; content: string }
+
 export interface StateGetParams { entityIds?: EntityId[]; deviceId?: DeviceId }
 export interface StateGetResult { states: Record<EntityId, { value: CapabilityValue; updatedAt: number; stale: boolean }> }
 
@@ -193,6 +202,8 @@ export interface ApiMap {
   };
   'automation.run': { params: { automationId: string }; result: { results: unknown[] } };
   'access.open': { params: AccessOpenParams; result: AccessOpenResult };
-  'access.logs': { params: { limit?: number }; result: { logs: unknown[] } };
+  'access.logs': { params: AuditPageParams; result: AuditPageResult };
+  'audit.list': { params: AuditPageParams; result: AuditPageResult };
+  'audit.export': { params: AuditExportParams; result: AuditExportResult };
   'ops.selfCheck': { params: Record<string, never>; result: OpsSelfCheckResult };
 }

@@ -95,6 +95,10 @@ export class PermissionService {
     return Boolean(acl.visibleToMembers);
   }
 
+  canReadAccessLog(role, entry) {
+    return this.isAdmin(role) || Boolean(entry.deviceId && this.canReadDevice(role, entry.deviceId));
+  }
+
   canControl(role, deviceId, capability) {
     if (this.isAdmin(role)) return true;
     // 访客永远是只读角色，不能借用普通用户的 ACL。

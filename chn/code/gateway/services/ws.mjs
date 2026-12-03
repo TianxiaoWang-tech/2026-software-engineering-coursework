@@ -23,6 +23,10 @@ import { seal, open } from '../security/crypto.mjs';
 import { generateX25519KeyPair, deriveX25519Secret, deriveSessionKey } from '../security/x25519.mjs';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const PUSH_EVENTS = new Map([
+  ['state_batch', 'state.batch'], ['availability', 'device.availability'],
+  ['alarm', 'alarm.push'], ['scene_executed', 'scene.executed'], ['access_logged', 'access.logged'],
+]);
 
 /* ------------------------- RFC6455 帧编解码 ------------------------- */
 
@@ -146,9 +150,7 @@ export class GatewayWsServer extends EventEmitter {
       key: null, // 会话密钥，握手完成后才有
       seq: 0,
       lastClientSeq: -1,
-      authed: false,
       token: null,
-      session: null,
       unsubscribe: null,
       alive: true,
       eventSeq: 0,
@@ -166,9 +168,7 @@ export class GatewayWsServer extends EventEmitter {
       conn.alive = false;
       this.connections.delete(conn);
       this.sockets.delete(socket);
-      conn.unsubscribe?.();
-      if (conn.retryTimer) clearInterval(conn.retryTimer);
-      conn.retryTimer = null;
+      this.clearPushSession(conn);
       if (this.app?.metrics) this.app.metrics.clients = Math.max(0, (this.app.metrics.clients ?? 0) - 1);
       this.emit('disconnect');
     });
@@ -258,6 +258,10 @@ export class GatewayWsServer extends EventEmitter {
     }
 
     // 可靠投递控制：ACK 与主动 resync 不进入业务 API。
+    if ((request.method === 'event.ack' || request.method === 'event.resync')
+      && (!this.pushSession(conn) || request.token !== conn.token)) {
+      return this.sendEnvelope(conn, envelope.id, { ok: false, code: 'UNAUTHORIZED', message: '推送会话已失效，请重新登录' });
+    }
     if (request.method === 'event.ack') {
       const ack = Number(request.params?.lastSeq ?? 0);
       if (Number.isFinite(ack) && ack > conn.lastAckSeq) conn.lastAckSeq = Math.min(ack, conn.eventSeq);
@@ -277,27 +281,64 @@ export class GatewayWsServer extends EventEmitter {
       const result = await this.api.call(request);
       response = { ok: true, data: result.data };
       if (request.method === 'auth.login') {
+        this.clearPushSession(conn);
         conn.token = result.data.token;
-        conn.session = this.app.sessions.verify(conn.token);
-        conn.authed = true;
         this.resetPushState(conn);
         this.subscribePush(conn);
-      } else if (request.method === 'auth.logout') {
-        conn.eventSeq = 0;
-        conn.lastAckSeq = 0;
-        conn.outbox = [];
-        conn.unsubscribe?.();
-        conn.unsubscribe = null;
-        conn.authed = false;
-        conn.token = null;
-        conn.session = null;
+      } else if (request.method === 'auth.logout' && request.token === conn.token) {
+        this.clearPushSession(conn);
       }
     } catch (err) {
       const appErr = err instanceof AppError ? err : new AppError(err.message, { code: ErrorCode.INTERNAL });
       response = { ok: false, code: appErr.code, message: appErr.message };
     }
     this.sendEnvelope(conn, envelope.id, response);
-    if (request.method === 'auth.login' && conn.authed) this.sendSnapshot(conn);
+    if (request.method === 'auth.login' && response.ok) this.sendSnapshot(conn);
+  }
+
+  clearPushSession(conn) {
+    conn.unsubscribe?.();
+    conn.unsubscribe = null;
+    clearInterval(conn.retryTimer);
+    conn.retryTimer = null;
+    conn.outbox = [];
+    conn.eventSeq = 0;
+    conn.lastAckSeq = 0;
+    conn.token = null;
+  }
+
+  pushSession(conn) {
+    if (!conn.alive || !conn.token) return null;
+    try {
+      return this.api.sessionFor(conn.token);
+    } catch {
+      this.clearPushSession(conn);
+      return null;
+    }
+  }
+
+  visibleEventData(role, name, data) {
+    const permissions = this.app.permissions;
+    if (name === 'state.snapshot') {
+      const devices = (data.devices ?? []).map(device => this.app.registry.devices.get(device.id)).filter(Boolean);
+      return permissions.snapshotForRole({ ...data, devices }, role);
+    }
+    if (name === 'state.batch') {
+      if (!permissions.canReadDevice(role, data.deviceId)) return null;
+      const canRead = capability => permissions.canReadCapability(role, data.deviceId, capability);
+      const changes = (data.changes ?? []).filter(change => canRead(change.capability));
+      if (!changes.length) return null;
+      const state = Object.fromEntries(Object.entries(data.state ?? {}).filter(([capability]) => canRead(capability)));
+      return { ...data, changes, state };
+    }
+    if (name === 'device.availability' && !permissions.canReadDevice(role, data.deviceId)) return null;
+    if (name === 'alarm.push') {
+      const id = data.deviceId ?? data.target;
+      if (id && !permissions.canReadDevice(role, id)) return null;
+    }
+    if (name === 'scene.executed' && !permissions.canRunScene(role, data.sceneId)) return null;
+    if (name === 'access.logged' && !permissions.canReadAccessLog(role, data)) return null;
+    return data;
   }
 
   /** 登录后推送状态变化与告警（移动端无需轮询），并按当前角色过滤。 */
@@ -305,53 +346,14 @@ export class GatewayWsServer extends EventEmitter {
     if (conn.unsubscribe) return;
     const bus = this.app.bus;
     const forward = (event) => {
-      if (!conn.alive || !conn.session) return;
-      const user = this.app.users.getById(conn.session.userId);
-      if (!user || user.enabled === false) {
-        conn.unsubscribe?.();
-        conn.unsubscribe = null;
-        conn.authed = false;
-        return;
-      }
-      const role = user.role;
-      const data = event.data ?? {};
-      if (event.type === 'state_changed') {
-        if (!this.app.permissions.canReadCapability(role, data.deviceId, data.capability)) return;
-      } else if (event.type === 'state_batch') {
-        if (!this.app.permissions.canReadDevice(role, data.deviceId)) return;
-        data.changes = (data.changes ?? []).filter((change) =>
-          this.app.permissions.canReadCapability(role, data.deviceId, change.capability));
-        if (data.changes.length === 0) return;
-        const visibleState = {};
-        for (const [capability, value] of Object.entries(data.state ?? {})) {
-          if (this.app.permissions.canReadCapability(role, data.deviceId, capability)) {
-            visibleState[capability] = value;
-          }
-        }
-        data.state = visibleState;
-      } else if (event.type === 'availability') {
-        if (!this.app.permissions.canReadDevice(role, data.deviceId)) return;
-      } else if (event.type === 'alarm') {
-        const deviceId = data.deviceId ?? data.target;
-        if (deviceId && !this.app.permissions.canReadDevice(role, deviceId)) return;
-      } else if (event.type === 'scene_executed') {
-        if (!this.app.permissions.canRunScene(role, data.sceneId)) return;
-      } else if (event.type === 'access_logged') {
-        if (data.deviceId && !this.app.permissions.canReadDevice(role, data.deviceId)) return;
-      }
-      const name = {
-        state_changed: 'state.changed',
-        availability: 'device.availability',
-        alarm: 'alarm.push',
-        scene_executed: 'scene.executed',
-        access_logged: 'access.logged',
-        state_batch: 'state.batch',
-      }[event.type];
-      if (!name) return;
-      this.sendEvent(conn, { event: name, at: event.at, data });
+      const session = this.pushSession(conn);
+      if (!session) return;
+      const name = PUSH_EVENTS.get(event.type);
+      const data = this.visibleEventData(session.role, name, event.data ?? {});
+      if (data) this.sendEvent(conn, { event: name, at: event.at, data });
     };
-    const offs = ['state_batch', 'availability', 'alarm', 'scene_executed', 'access_logged']
-      .map((t) => bus.on(t, forward));
+    const offs = [...PUSH_EVENTS.keys()].map((t) => bus.on(t, forward));
+    offs.push(bus.on('acl_changed', () => this.sendSnapshot(conn)));
     conn.unsubscribe = () => offs.forEach((off) => off());
   }
 
@@ -365,10 +367,11 @@ export class GatewayWsServer extends EventEmitter {
   }
 
   sendSnapshot(conn) {
-    if (!conn.session) return;
+    const session = this.pushSession(conn);
+    if (!session) return;
     const snapshot = this.app.permissions.snapshotForRole(
       this.app.registry.snapshot(),
-      conn.session.role,
+      session.role,
     );
     conn.lastSnapshotAt = Date.now();
     this.sendEvent(conn, { event: 'state.snapshot', at: Date.now(), data: snapshot });
@@ -401,14 +404,23 @@ export class GatewayWsServer extends EventEmitter {
 
   retryUnacked(conn) {
     if (!conn.alive || !conn.key || conn.socket.destroyed) return;
+    const session = this.pushSession(conn);
+    if (!session) return;
     const now = Date.now();
+    const dropped = new Set();
     for (const item of conn.outbox) {
       if (item.seq <= conn.lastAckSeq) continue;
       if (now - item.sentAt < 2000) continue;
+      const data = this.visibleEventData(session.role, item.type, item.body.data);
+      if (!data) {
+        dropped.add(item.seq);
+        continue;
+      }
       item.sentAt = now;
-      this.sendEnvelope(conn, item.id, item.body, 'evt');
+      this.sendEnvelope(conn, item.id, { ...item.body, data }, 'evt');
       if (this.app?.metrics) this.app.metrics.retries = (this.app.metrics.retries ?? 0) + 1;
     }
+    if (dropped.size) conn.outbox = conn.outbox.filter(item => !dropped.has(item.seq));
   }
 
   sendRaw(conn, obj) {

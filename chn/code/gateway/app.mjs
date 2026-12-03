@@ -26,6 +26,7 @@ import { SessionStore } from './security/session.mjs';
 import { PermissionService } from './security/permissions.mjs';
 import { MemberService } from './services/members.mjs';
 import { PersistenceService } from './services/persistence.mjs';
+import { AuditJournal } from './services/audit.mjs';
 import { FileKeyStore } from './security/keystore.mjs';
 import { verifyPassword } from './security/crypto.mjs';
 import { randomId } from './security/crypto.mjs';
@@ -127,6 +128,8 @@ export class GatewayApp {
     });
     /** 审计日志（FR-7.6）：只追加，普通成员不可删除 */
     this.audit = [];
+    this.auditJournal = null;
+    this.auditStorageError = false;
     this.keystore = null;
     this.started = false;
 
@@ -137,6 +140,7 @@ export class GatewayApp {
     this.bus.on('gateway_added', () => this.schedulePersist());
     this.bus.on('gateway_removed', () => this.schedulePersist());
     this.bus.on('gateway_updated', () => this.schedulePersist());
+    this.bus.on('access_logged', ({ data }) => this.appendAudit('access', data));
     this.bus.on('offline_automation_result', ({ data }) => this.recordAudit({
       userId: `automation:${data.automationId}`,
       action: 'automation.retry',
@@ -248,6 +252,14 @@ export class GatewayApp {
     this.registry.addArea({ id: 'entrance', name: '玄关', sort: 5 });
 
     this.initSecurity();
+    if (this.persistence?.file) {
+      this.auditJournal = new AuditJournal({
+        directory: `${this.persistence.file}.audit`, keystore: this.keystore, now: this.now,
+      });
+      for (const { kind, entry } of this.auditJournal.load()) {
+        (kind === 'audit' ? this.audit : this.access.logs).push(entry);
+      }
+    }
     if (saved?.users?.length) {
       this.users.load(saved.users);
     } else {
@@ -441,10 +453,22 @@ export class GatewayApp {
   }
 
   /** 审计留痕（FR-7.6）：只追加 */
-  recordAudit({ userId, action, target = null, result = 'success' }) {
+  recordAudit({ userId, action, target = null, result = 'success', code }) {
     const entry = { id: randomId('aud_'), userId, action, target, result, at: this.now() };
+    if (code) entry.code = code;
     this.audit.push(entry);
+    this.appendAudit('audit', entry);
     this.bus.emit('audit', entry);
     return entry;
+  }
+
+  appendAudit(kind, entry) {
+    if (this.auditStorageError) return;
+    try {
+      this.auditJournal?.append(kind, entry);
+    } catch (err) {
+      this.auditStorageError = true;
+      this.logger.error(`audit storage unavailable: ${err.message}`);
+    }
   }
 }

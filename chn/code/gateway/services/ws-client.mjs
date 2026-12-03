@@ -172,7 +172,14 @@ export class GatewayClient extends EventEmitter {
       if (msg.kind === 'evt') {
         this.emit('event', body);
         if (typeof body?.seq === 'number') {
-          this.request('event.ack', { lastSeq: body.seq }).catch(() => {});
+          const socket = this.socket;
+          const token = this.token;
+          // 登录响应与快照可能同包到达，先让 login() 保存令牌。
+          setImmediate(() => {
+            if (this.socket === socket && this.token && (!token || token === this.token)) {
+              this.request('event.ack', { lastSeq: body.seq }).catch(() => {});
+            }
+          });
         }
         return;
       }

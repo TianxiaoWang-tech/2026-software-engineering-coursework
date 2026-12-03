@@ -11,6 +11,7 @@
  */
 
 import { AppError, ErrorCode } from '../core/errors.mjs';
+import { auditRange, exportLogs, pageLogs } from './audit.mjs';
 
 /** 只读方法：任何已登录角色可用 */
 const READ_ONLY = new Set([
@@ -49,7 +50,18 @@ const ADMIN_ONLY = new Set([
   'member.update',
   'member.delete',
   'member.resetPassword',
+  'audit.list',
+  'audit.export',
 ]);
+
+const AUDIT_FAILURE = new Set([
+  ...ADMIN_ONLY, 'auth.login', 'auth.logout', 'auth.changePassword', 'access.open',
+  'control.set', 'scene.run', 'automation.run',
+]);
+const auditTarget = params => {
+  const target = params?.deviceId ?? params?.automationId ?? params?.sceneId ?? params?.gatewayId ?? params?.userId;
+  return typeof target === 'string' ? target.slice(0, 256) : null;
+};
 
 export class ApiService {
   constructor({ app, logger = null }) {
@@ -93,6 +105,8 @@ export class ApiService {
       'member.resetPassword': this.memberResetPassword,
       'access.open': this.accessOpen,
       'access.logs': this.accessLogs,
+      'audit.list': this.auditList,
+      'audit.export': this.auditExport,
       'ops.selfCheck': this.selfCheck,
     };
   }
@@ -102,34 +116,48 @@ export class ApiService {
    * @param {{method: string, params?: object, token?: string}} req
    * @returns {Promise<{ok: true, data: any}>}
    */
-  async call({ method, params = {}, token }) {
-    const handler = this.handlers[method];
+  async call({ method, params = {}, token }, { source = 'app' } = {}) {
+    const handler = Object.hasOwn(this.handlers, method) ? this.handlers[method] : null;
     if (!handler) {
       throw new AppError(`未知方法 ${method}`, { code: ErrorCode.BAD_PARAMS });
     }
 
     let session = null;
-    // system.hello 用于登录前获取密钥指纹，因此豁免鉴权
-    if (method !== 'auth.login' && method !== 'system.hello') {
-      session = this.app.sessions.verify(token);
-      // 会话里的角色可能已过期：每次调用都回查成员，删除/禁用/降权立即生效。
-      const user = this.app.users.getById(session.userId);
-      if (!user || user.enabled === false) {
-        this.app.sessions.revoke(token);
-        throw new AppError('账户不存在或已禁用', { code: ErrorCode.UNAUTHORIZED });
+    try {
+      if (method !== 'auth.login' && method !== 'system.hello') session = this.sessionFor(token);
+      if (ADMIN_ONLY.has(method)) {
+        this.app.sessions.requireRole(session, 'admin');
+      } else if (!READ_ONLY.has(method) && method !== 'auth.login' && method !== 'auth.logout') {
+        this.app.sessions.requireRole(session, 'member');
       }
-      session.role = user.role;
-      session.name = user.name;
+      if (!params || typeof params !== 'object' || Array.isArray(params)) {
+        throw new AppError('操作参数必须是对象', { code: ErrorCode.BAD_PARAMS });
+      }
+      const data = await handler.call(this, params, session, source);
+      return { ok: true, data };
+    } catch (err) {
+      if (AUDIT_FAILURE.has(method) || err?.code === ErrorCode.FORBIDDEN) {
+        const identity = method === 'auth.login' ? this.app.users.getByName(params?.name)?.id : session?.userId;
+        this.app.recordAudit({
+          userId: identity ?? null, action: method === 'auth.login' ? 'login' : method,
+          target: method === 'auth.login' ? null : auditTarget(params), result: 'failure',
+          code: err instanceof AppError ? err.code : ErrorCode.INTERNAL,
+        });
+      }
+      throw err;
     }
+  }
 
-    if (ADMIN_ONLY.has(method)) {
-      this.app.sessions.requireRole(session, 'admin');
-    } else if (!READ_ONLY.has(method) && method !== 'auth.login' && method !== 'auth.logout') {
-      this.app.sessions.requireRole(session, 'member');
+  sessionFor(token) {
+    const session = this.app.sessions.verify(token);
+    const user = this.app.users.getById(session.userId);
+    if (!user || user.enabled === false) {
+      this.app.sessions.revoke(token);
+      throw new AppError('账户不存在或已禁用', { code: ErrorCode.UNAUTHORIZED });
     }
-
-    const data = await handler.call(this, params, session);
-    return { ok: true, data };
+    session.role = user.role;
+    session.name = user.name;
+    return session;
   }
 
   /* ------------------------------ 认证 ------------------------------ */
@@ -287,8 +315,23 @@ export class ApiService {
     };
   }
 
-  async accessLogs({ limit } = {}) {
-    return { logs: this.app.access.listLogs({ limit }) };
+  async accessLogs(params, session) {
+    const inRange = auditRange(params, this.app.now());
+    return pageLogs(this.app.access.logs, params,
+      entry => inRange(entry) && this.app.permissions.canReadAccessLog(session.role, entry));
+  }
+
+  async auditList(params) {
+    return pageLogs(this.app.audit, params, auditRange(params, this.app.now()));
+  }
+
+  async auditExport(params, session) {
+    const { kind = 'audit' } = params;
+    if (kind !== 'audit' && kind !== 'access') throw new AppError('日志类型无效', { code: ErrorCode.BAD_PARAMS });
+    const records = kind === 'audit' ? this.app.audit : this.app.access.logs;
+    const result = exportLogs(records, auditRange(params, this.app.now()));
+    this.app.recordAudit({ userId: session.userId, action: 'audit.export', target: kind });
+    return result;
   }
 
   /* ------------------------------ 写操作 ------------------------------ */
@@ -363,16 +406,10 @@ export class ApiService {
       result = await this.app.control.control({ deviceId, capability, value, actor: session.name });
     }
 
-    this.app.recordAudit({
-      userId: session.userId,
-      action: `control.${capability}`,
-      target: deviceId,
-      result: result.ok ? 'success' : 'failure',
-    });
-
     if (!result.ok) {
       throw new AppError(result.message ?? '控制失败', { code: codeOfReason(result.reason), reason: result.reason });
     }
+    this.app.recordAudit({ userId: session.userId, action: `control.${capability}`, target: deviceId });
     return result;
   }
 
@@ -388,6 +425,7 @@ export class ApiService {
       }
     }
     const record = await this.app.scenes.run(sceneId, { actor: session.name });
+    this.app.recordAudit({ userId: session.userId, action: 'scene.run', target: sceneId, result: record.ok ? 'success' : 'failure' });
     return { sceneId, ok: record.ok, results: record.results, elapsedMs: record.elapsedMs };
   }
 
@@ -450,21 +488,19 @@ export class ApiService {
     return { automationId, ok: record?.ok !== false, results: record?.results ?? [] };
   }
 
-  async accessOpen({ deviceId, confirm }, session) {
+  async accessOpen({ deviceId, confirm }, session, source) {
     this.app.permissions.assertCanControl(session.role, deviceId, 'lock');
     const result = await this.app.access.open({
       deviceId,
       userId: session.userId,
-      method: 'app',
+      method: source,
       confirm,
       role: session.role,
     });
-    this.app.recordAudit({
-      userId: session.userId,
-      action: 'access.open',
-      target: deviceId,
-      result: result.ok ? 'success' : 'failure',
-    });
+    if (!result.ok) {
+      throw new AppError(result.message ?? '开锁失败', { code: codeOfReason(result.reason), reason: result.reason });
+    }
+    this.app.recordAudit({ userId: session.userId, action: 'access.open', target: deviceId });
     return result;
   }
 
@@ -527,6 +563,12 @@ export class ApiService {
       name: '定时灯光待补发',
       ok: true,
       detail: `${this.app.automations.offlineQueue.size} 条`,
+    });
+    checks.push({
+      name: '审计日志',
+      ok: !this.app.auditStorageError,
+      detail: this.app.auditStorageError ? '落盘失败，当前仅保留内存记录'
+        : this.app.auditJournal ? '加密落盘正常' : '仅当前进程内存',
     });
 
     this.app.metrics.staleDevices = devices.filter((d) =>
