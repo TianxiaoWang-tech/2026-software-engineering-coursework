@@ -256,6 +256,11 @@ export interface AccessOpenParams {
   confirm: string;
 }
 
+export interface AccessOpenReply {
+  ok: boolean;
+  message?: string;
+}
+
 export interface SceneRunParams {
   sceneId: string;
 }

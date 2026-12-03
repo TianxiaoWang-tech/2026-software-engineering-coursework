@@ -11,6 +11,7 @@ const ASSETS = new Map([
 const METHODS = new Set([
   'auth.login', 'auth.logout', 'device.list', 'control.set', 'access.open',
   'scene.list', 'scene.run', 'automation.list', 'automation.run',
+  'access.logs', 'audit.list', 'audit.export',
 ]);
 
 function sendJson(res, status, body) {
@@ -78,7 +79,8 @@ export function createLocalPanel({ api, port = 8780 }) {
     }
     const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
     try {
-      sendJson(res, 200, await api.call({ method: request.method, params: request.params ?? {}, token }));
+      const result = await api.call({ method: request.method, params: request.params ?? {}, token }, { source: 'panel' });
+      sendJson(res, 200, result);
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
       const status = { UNAUTHORIZED: 401, FORBIDDEN: 403, OFFLINE: 409, NOT_FOUND: 404 }[err.code] ?? 400;

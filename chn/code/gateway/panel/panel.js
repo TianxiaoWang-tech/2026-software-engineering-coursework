@@ -10,6 +10,11 @@ const stale = document.querySelector('#stale');
 const empty = document.querySelector('#empty');
 const areaSelect = document.querySelector('#area');
 const categoryButtons = [...document.querySelectorAll('#categories button')];
+const auditPanel = document.querySelector('#audit');
+const auditForm = document.querySelector('#audit-query');
+const auditStatus = document.querySelector('#audit-status');
+const auditResults = document.querySelector('#audit-results');
+const auditNext = document.querySelector('#audit-next');
 const labels = {
   switch: '电源', brightness: '亮度', color_temp: '色温', hvac_mode: '模式',
   target_temp: '设定温度', fan_speed: '风速', swing: '摆风',
@@ -33,6 +38,9 @@ let refreshing = false;
 let pending = false;
 let actionVersion = 0;
 let lockId = '';
+let logQuery = null;
+let beforeId;
+let auditBusy = false;
 
 class ConnectionError extends Error {}
 
@@ -71,6 +79,7 @@ function syncInteractivity() {
     group.inert = locked;
     group.setAttribute('aria-disabled', String(locked));
   }
+  auditPanel.inert = connection.dataset.state !== 'online';
 }
 
 function setConnection(state) {
@@ -98,6 +107,9 @@ function signOut(message = '') {
   fillAreas([]);
   deviceGrid.replaceChildren();
   routineList.replaceChildren();
+  auditPanel.hidden = true;
+  auditPanel.open = false;
+  resetAuditView();
   workspace.hidden = true;
   session.hidden = true;
   login.hidden = false;
@@ -110,6 +122,66 @@ function element(tag, text, css) {
   if (text) node.textContent = text;
   if (css) node.className = css;
   return node;
+}
+
+function auditFilters() {
+  const form = new FormData(auditForm);
+  const params = {};
+  for (const field of ['from', 'to']) {
+    const input = form.get(field);
+    if (input) params[field] = new Date(input).getTime();
+  }
+  return { kind: form.get('kind'), params };
+}
+
+function resetAuditView() {
+  logQuery = null;
+  beforeId = undefined;
+  auditResults.replaceChildren();
+  auditStatus.textContent = '';
+  auditNext.hidden = true;
+}
+
+async function runAudit(action) {
+  if (role !== 'admin' || auditBusy || connection.dataset.state !== 'online') return;
+  auditBusy = true;
+  const current = token;
+  auditStatus.textContent = '正在读取日志…';
+  try {
+    if (action === 'export') {
+      const { kind, params } = auditFilters();
+      const result = await call('audit.export', { kind, ...params });
+      if (current !== token) return;
+      const url = URL.createObjectURL(new Blob([result.content], { type: 'application/x-ndjson' }));
+      const link = element('a');
+      link.href = url;
+      link.download = `a9-${kind}.jsonl`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      auditStatus.textContent = `已导出 ${result.count} 条记录`;
+      return;
+    }
+    if (action === 'query') {
+      resetAuditView();
+      logQuery = auditFilters();
+    }
+    if (!logQuery) return;
+    const method = logQuery.kind === 'access' ? 'access.logs' : 'audit.list';
+    const result = await call(method, { ...logQuery.params, limit: 50, beforeId });
+    if (current !== token) return;
+    for (const row of result.logs) {
+      const description = [row.action ?? row.method, row.target ?? row.deviceId, row.note, row.code].filter(Boolean).join(' · ');
+      const outcome = row.result === 'success' ? '成功' : '失败';
+      auditResults.append(element('li', `${new Date(row.at).toLocaleString()} · ${row.userId ?? '未知账号'} · ${outcome} · ${description}`));
+    }
+    beforeId = result.nextBeforeId;
+    auditNext.hidden = !beforeId;
+    auditStatus.textContent = auditResults.children.length ? `已加载 ${auditResults.children.length} 条记录` : '没有匹配的记录';
+  } catch (err) {
+    if (current === token) auditStatus.textContent = err.message;
+  } finally {
+    auditBusy = false;
+  }
 }
 
 function button(text, action, disabled = false) {
@@ -354,6 +426,10 @@ areaSelect.addEventListener('change', () => {
   renderDevices();
 });
 
+auditForm.addEventListener('submit', event => { event.preventDefault(); runAudit('query'); });
+document.querySelector('#audit-export').addEventListener('click', () => runAudit('export'));
+auditNext.addEventListener('click', () => runAudit('next'));
+
 login.addEventListener('submit', async event => {
   event.preventDefault();
   const fields = new FormData(login);
@@ -363,6 +439,7 @@ login.addEventListener('submit', async event => {
     const auth = await call('auth.login', { name: fields.get('name'), password: fields.get('password') });
     token = auth.token;
     role = auth.role;
+    auditPanel.hidden = role !== 'admin';
     document.querySelector('#role').textContent = `${auth.user.displayName} · ${roles[role]}`;
     login.reset();
     login.hidden = true;

@@ -42,6 +42,21 @@
         <h2>场景与自动化</h2>
         <div id="routine-list"></div>
       </section>
+      <details id="audit" hidden>
+        <summary>审计与开锁记录</summary>
+        <form id="audit-query">
+          <label>日志类型
+            <select name="kind"><option value="audit">审计记录</option><option value="access">开锁记录</option></select>
+          </label>
+          <label>开始时间 <input type="datetime-local" name="from"></label>
+          <label>结束时间 <input type="datetime-local" name="to"></label>
+          <button type="submit">查询记录</button>
+          <button type="button" id="audit-export" class="secondary">导出日志</button>
+        </form>
+        <p id="audit-status" role="status"></p>
+        <ul id="audit-results"></ul>
+        <button type="button" id="audit-next" class="secondary" hidden>加载更早记录</button>
+      </details>
     </div>
   </main>
   <dialog id="unlock" aria-labelledby="unlock-title">

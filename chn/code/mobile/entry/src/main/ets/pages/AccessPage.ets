@@ -4,7 +4,7 @@
  */
 
 import { gateway } from '../net/GatewayClient';
-import { AccessLog, AccessLogsParams, AccessOpenParams, CapabilityDescriptor, DeviceListResult, DeviceRecord, StateMap } from '../model/Types';
+import { AccessLog, AccessLogsParams, AccessOpenParams, AccessOpenReply, CapabilityDescriptor, DeviceListResult, DeviceRecord, StateMap } from '../model/Types';
 import { promptAction } from '@kit.ArkUI';
 
 @Entry
@@ -52,6 +52,9 @@ struct AccessPage {
       if (locks.length > 0) {
         this.lock = locks[0];
         this.state = data.states[locks[0].id] ?? {};
+      } else {
+        this.lock = null;
+        this.state = {};
       }
       const logParams: AccessLogsParams = { limit: 10 };
       const res = await gateway.request<Record<string, Object>>('access.logs', logParams);
@@ -64,28 +67,46 @@ struct AccessPage {
   }
 
   private canOpen(): boolean {
-    if (!this.lock) return false;
+    if (!this.lock?.online) return false;
     const cap: CapabilityDescriptor | undefined = this.lock.capabilities.find(
       (c: CapabilityDescriptor): boolean => c.kind === 'lock');
     return cap !== undefined && cap.allowed !== false;
   }
 
   private async doOpen(): Promise<void> {
-    if (!this.lock || this.busy) return;
+    if (!this.lock || !this.canOpen() || this.busy) return;
     this.busy = true;
+    const id = this.lock.id;
+    const openParams: AccessOpenParams = { deviceId: id, confirm: this.pin };
+    this.pin = '';
     try {
-      const openParams: AccessOpenParams = { deviceId: this.lock.id, confirm: this.pin };
-      const res = await gateway.request<Object>('access.open', openParams);
-      if (res.ok) {
-        promptAction.showToast({ message: '开门成功' });
-        this.pin = '';
-      } else {
-        promptAction.showToast({ message: res.message ?? '开门失败' });
+      const res = await gateway.request<AccessOpenReply>('access.open', openParams);
+      if (!res.ok || res.data?.ok === false) {
+        promptAction.showToast({ message: res.message ?? res.data?.message ?? '开锁失败' });
+        return;
       }
+      const confirmed = await this.confirmUnlocked(id);
+      promptAction.showToast({ message: confirmed ? '已确认开锁' : '已收到回执，锁态尚未确认' });
+    } catch (e) {
+      promptAction.showToast({ message: '连接中断，开锁结果尚未确认' });
     } finally {
       this.busy = false;
       setTimeout(() => this.refresh(), 300);
     }
+  }
+
+  private async confirmUnlocked(id: string): Promise<boolean> {
+    for (let i = 0; i < 5; i += 1) {
+      if (i > 0) await new Promise<void>(resolve => { setTimeout(resolve, 200); });
+      const data = await gateway.loadDevices();
+      const device = data?.devices.find((item: DeviceRecord) => item.id === id);
+      const state = data?.states[id];
+      if (device?.online && state?.lock_state === 'unlocked') {
+        if (this.lock?.id === id) this.state = state;
+        return true;
+      }
+    }
+    return false;
   }
 
   build() {
@@ -94,10 +115,12 @@ struct AccessPage {
 
       Column({ space: 8 }) {
         Text(this.lock?.name ?? '未配置门禁').fontSize(14).fontColor('#666')
-        Text(this.state.door_state === 'open' ? '门已打开' : '门已关闭')
+        Text(!this.lock?.online || this.state.door_state === undefined ? '门状态未知'
+          : (this.state.door_state === 'closed' ? '门已关闭' : '门未关闭'))
           .fontSize(26).fontWeight(FontWeight.Bold)
           .fontColor(this.state.door_state === 'open' ? '#E57373' : '#4CAF50')
-        Text(this.state.lock_state === 'unlocked' ? '锁：已开' : '锁：已上锁').fontSize(12).fontColor('#888')
+        Text(!this.lock?.online || this.state.lock_state === undefined ? '锁状态未知'
+          : (this.state.lock_state === 'unlocked' ? '锁：已开' : '锁：已上锁')).fontSize(12).fontColor('#888')
       }
       .width('92%')
       .padding(18)
@@ -124,7 +147,8 @@ struct AccessPage {
         .backgroundColor(Color.White)
         .borderRadius(14)
       } else {
-        Text('权限不足：管理员未开放远程开门权限').fontSize(12).fontColor('#B42318')
+        Text(this.lock && !this.lock.online ? '门禁离线' : '当前账号没有可用的远程开门权限')
+          .fontSize(12).fontColor('#B42318')
           .width('92%').padding(16).backgroundColor(Color.White).borderRadius(14)
       }
 
