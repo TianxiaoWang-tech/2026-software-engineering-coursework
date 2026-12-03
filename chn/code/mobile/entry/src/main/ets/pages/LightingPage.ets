@@ -8,6 +8,10 @@ import { gateway } from '../net/GatewayClient';
 import { CapabilityDescriptor, DeviceRecord, DeviceListResult, StateMap } from '../model/Types';
 import { promptAction } from '@kit.ArkUI';
 
+interface MotionSettings {
+  enabled: boolean;
+}
+
 @Entry
 @Component
 struct LightingPage {
@@ -15,6 +19,8 @@ struct LightingPage {
   @State states: Record<string, StateMap> = {};
   @State dragging: Record<string, number> = {};
   @State pendingSwitch: string = '';
+  @State motionSettings: MotionSettings | null = null;
+  @State savingMotion: boolean = false;
   @StorageProp('gatewayConnected') connected: boolean = false;
   private unsubscribe: (() => void) | null = null;
 
@@ -23,8 +29,10 @@ struct LightingPage {
       if (event === 'state.changed' || event === 'device.availability' || event === 'gateway.reconnected') {
         this.refresh();
       }
+      if (event === 'gateway.reconnected') this.loadMotionSettings();
     });
     this.refresh();
+    this.loadMotionSettings();
   }
 
   aboutToDisappear(): void {
@@ -40,6 +48,30 @@ struct LightingPage {
       this.states = data.states;
     } catch (e) {
       // 重连后重新读取状态。
+    }
+  }
+
+  private async loadMotionSettings(): Promise<void> {
+    try {
+      const response = await gateway.request<MotionSettings>('lighting.motion.get');
+      if (response.ok && response.data) this.motionSettings = response.data;
+    } catch {
+      this.motionSettings = null;
+    }
+  }
+
+  private async toggleMotion(): Promise<void> {
+    if (!this.motionSettings || !this.connected || this.savingMotion) return;
+    this.savingMotion = true;
+    try {
+      const settings: MotionSettings = { enabled: !this.motionSettings.enabled };
+      const response = await gateway.request<MotionSettings>('lighting.motion.set', settings);
+      if (response.ok && response.data) this.motionSettings = response.data;
+      else promptAction.showToast({ message: response.message ?? '联动配置更新失败' });
+    } catch {
+      promptAction.showToast({ message: '网关通信异常，联动配置尚未确认' });
+    } finally {
+      this.savingMotion = false;
     }
   }
 
@@ -109,6 +141,16 @@ struct LightingPage {
       Text('照明中心').fontSize(22).fontWeight(FontWeight.Bold).width('92%').margin({ top: 16 })
       if (!this.connected) {
         Text('网关连接已断开').fontSize(12).fontColor('#B42318').width('92%')
+      }
+      if (this.motionSettings && this.connected) {
+        Row() {
+          Text(this.motionSettings.enabled ? '人体感应联动已启用' : '人体感应联动已停用').fontSize(13)
+          Blank()
+          if (gateway.isAdmin) {
+            Button(this.savingMotion ? '保存中…' : this.motionSettings.enabled ? '停用' : '启用')
+              .enabled(!this.savingMotion).onClick(() => this.toggleMotion())
+          }
+        }.width('92%')
       }
 
       if (this.lights.length > 0 && !this.lights.some((d: DeviceRecord): boolean => this.hasAnyControl(d))) {

@@ -4,18 +4,19 @@
  */
 
 import { gateway } from '../net/GatewayClient';
-import { AccessLog, AccessLogsParams, AccessOpenParams, AccessOpenReply, CapabilityDescriptor, DeviceListResult, DeviceRecord, StateMap } from '../model/Types';
+import { AccessLog, AccessLogsParams, AccessOpenParams, AccessOpenReply, CapabilityDescriptor, DeviceIdParams, DeviceListResult, DeviceRecord, StateMap } from '../model/Types';
 import { promptAction } from '@kit.ArkUI';
 
 @Entry
 @Component
 struct AccessPage {
+  @State locks: DeviceRecord[] = [];
   @State lock: DeviceRecord | null = null;
   @State state: StateMap = {};
   @State pin: string = '';
   @State logs: AccessLog[] = [];
   @State busy: boolean = false;
-  @State confirmShow: boolean = false;
+  @StorageProp('gatewayConnected') connected: boolean = false;
   private refreshing: boolean = false;
   private pollTimer: number = -1;
   private accessEventHandler: (event: string, data: Object) => void =
@@ -48,14 +49,10 @@ struct AccessPage {
     try {
       const data = (await gateway.loadDevices()) as DeviceListResult;
       if (!data) return;
-      const locks = data.devices.filter((d) => d.category === 'lock');
-      if (locks.length > 0) {
-        this.lock = locks[0];
-        this.state = data.states[locks[0].id] ?? {};
-      } else {
-        this.lock = null;
-        this.state = {};
-      }
+      this.locks = data.devices.filter((d) => d.category === 'lock');
+      const selectedId = this.lock?.id;
+      this.lock = this.locks.find((device: DeviceRecord): boolean => device.id === selectedId) ?? this.locks[0] ?? null;
+      this.state = this.lock ? data.states[this.lock.id] ?? {} : {};
       const logParams: AccessLogsParams = { limit: 10 };
       const res = await gateway.request<Record<string, Object>>('access.logs', logParams);
       if (res.ok && res.data) this.logs = res.data['logs'] as AccessLog[];
@@ -67,41 +64,45 @@ struct AccessPage {
   }
 
   private canOpen(): boolean {
-    if (!this.lock?.online) return false;
+    if (!this.connected || !this.lock?.online) return false;
     const cap: CapabilityDescriptor | undefined = this.lock.capabilities.find(
       (c: CapabilityDescriptor): boolean => c.kind === 'lock');
-    return cap !== undefined && cap.allowed !== false;
+    return cap !== undefined && cap.writable && cap.allowed !== false;
   }
 
-  private async doOpen(): Promise<void> {
+  private async changeLock(open: boolean): Promise<void> {
     if (!this.lock || !this.canOpen() || this.busy) return;
     this.busy = true;
     const id = this.lock.id;
+    const action = open ? '开锁' : '上锁';
     const openParams: AccessOpenParams = { deviceId: id, confirm: this.pin };
+    const lockParams: DeviceIdParams = { deviceId: id };
     this.pin = '';
     try {
-      const res = await gateway.request<AccessOpenReply>('access.open', openParams);
+      const res = open
+        ? await gateway.request<AccessOpenReply>('access.open', openParams)
+        : await gateway.request<AccessOpenReply>('access.lock', lockParams);
       if (!res.ok || res.data?.ok === false) {
-        promptAction.showToast({ message: res.message ?? res.data?.message ?? '开锁失败' });
+        promptAction.showToast({ message: res.message ?? res.data?.message ?? action + '失败' });
         return;
       }
-      const confirmed = await this.confirmUnlocked(id);
-      promptAction.showToast({ message: confirmed ? '已确认开锁' : '已收到回执，锁态尚未确认' });
+      const confirmed = await this.confirmLockState(id, open ? 'unlocked' : 'locked');
+      promptAction.showToast({ message: confirmed ? '已确认' + action : '已收到回执，锁态尚未确认' });
     } catch (e) {
-      promptAction.showToast({ message: '连接中断，开锁结果尚未确认' });
+      promptAction.showToast({ message: '网关通信异常，' + action + '结果尚未确认' });
     } finally {
       this.busy = false;
       setTimeout(() => this.refresh(), 300);
     }
   }
 
-  private async confirmUnlocked(id: string): Promise<boolean> {
+  private async confirmLockState(id: string, expected: string): Promise<boolean> {
     for (let i = 0; i < 5; i += 1) {
       if (i > 0) await new Promise<void>(resolve => { setTimeout(resolve, 200); });
       const data = await gateway.loadDevices();
       const device = data?.devices.find((item: DeviceRecord) => item.id === id);
       const state = data?.states[id];
-      if (device?.online && state?.lock_state === 'unlocked') {
+      if (device?.online && state && state.lock_state === expected) {
         if (this.lock?.id === id) this.state = state;
         return true;
       }
@@ -112,14 +113,29 @@ struct AccessPage {
   build() {
     Column({ space: 14 }) {
       Text('智能门禁').fontSize(22).fontWeight(FontWeight.Bold).width('92%').margin({ top: 16 })
+      if (this.locks.length > 1) {
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(this.locks, (device: DeviceRecord) => {
+              Button(device.name).enabled(!this.busy && this.lock?.id !== device.id)
+                .onClick(() => {
+                  this.lock = device;
+                  this.state = {};
+                  this.pin = '';
+                  this.refresh();
+                })
+            }, (device: DeviceRecord): string => device.id)
+          }
+        }.scrollable(ScrollDirection.Horizontal).width('92%')
+      }
 
       Column({ space: 8 }) {
         Text(this.lock?.name ?? '未配置门禁').fontSize(14).fontColor('#666')
-        Text(!this.lock?.online || this.state.door_state === undefined ? '门状态未知'
+        Text(!this.connected || !this.lock?.online || this.state.door_state === undefined ? '门状态未知'
           : (this.state.door_state === 'closed' ? '门已关闭' : '门未关闭'))
           .fontSize(26).fontWeight(FontWeight.Bold)
           .fontColor(this.state.door_state === 'open' ? '#E57373' : '#4CAF50')
-        Text(!this.lock?.online || this.state.lock_state === undefined ? '锁状态未知'
+        Text(!this.connected || !this.lock?.online || this.state.lock_state === undefined ? '锁状态未知'
           : (this.state.lock_state === 'unlocked' ? '锁：已开' : '锁：已上锁')).fontSize(12).fontColor('#888')
       }
       .width('92%')
@@ -140,14 +156,17 @@ struct AccessPage {
             .height(44)
             .enabled(!this.busy && this.pin.length >= 4)
             .backgroundColor('#E57373')
-            .onClick(() => this.doOpen())
+            .onClick(() => this.changeLock(true))
+          Button('上锁')
+            .width('100%').height(44).enabled(!this.busy)
+            .onClick(() => this.changeLock(false))
         }
         .width('92%')
         .padding(16)
         .backgroundColor(Color.White)
         .borderRadius(14)
       } else {
-        Text(this.lock && !this.lock.online ? '门禁离线' : '当前账号没有可用的远程开门权限')
+        Text(!this.connected ? '网关连接已断开' : this.lock && !this.lock.online ? '门禁离线' : '当前账号没有远程门禁控制权限')
           .fontSize(12).fontColor('#B42318')
           .width('92%').padding(16).backgroundColor(Color.White).borderRadius(14)
       }

@@ -15,6 +15,18 @@ const auditForm = document.querySelector('#audit-query');
 const auditStatus = document.querySelector('#audit-status');
 const auditResults = document.querySelector('#audit-results');
 const auditNext = document.querySelector('#audit-next');
+const maintenance = document.querySelector('#maintenance');
+const motionStatus = document.querySelector('#motion-status');
+const motionToggle = document.querySelector('#motion-toggle');
+const upgradeStatus = document.querySelector('#upgrade-status');
+const upgradeStage = document.querySelector('#upgrade-stage');
+const upgradeApply = document.querySelector('#upgrade-apply');
+const upgradePhases = {
+  idle: '待检查', downloading: '正在下载并验证', staged: '已验证，待应用',
+  restarting: '正在重启', active: '升级完成', failed: '升级失败', 'rolled-back': '已恢复原版本',
+};
+let motionEnabled = false;
+let maintenanceBusy = false;
 const labels = {
   switch: '电源', brightness: '亮度', color_temp: '色温', hvac_mode: '模式',
   target_temp: '设定温度', fan_speed: '风速', swing: '摆风',
@@ -80,6 +92,7 @@ function syncInteractivity() {
     group.setAttribute('aria-disabled', String(locked));
   }
   auditPanel.inert = connection.dataset.state !== 'online';
+  maintenance.inert = connection.dataset.state !== 'online';
 }
 
 function setConnection(state) {
@@ -109,6 +122,8 @@ function signOut(message = '') {
   routineList.replaceChildren();
   auditPanel.hidden = true;
   auditPanel.open = false;
+  maintenance.hidden = true;
+  maintenance.open = false;
   resetAuditView();
   workspace.hidden = true;
   session.hidden = true;
@@ -131,6 +146,9 @@ function auditFilters() {
     const input = form.get(field);
     if (input) params[field] = new Date(input).getTime();
   }
+  const deviceId = String(form.get('deviceId') ?? '').trim();
+  if (deviceId) params.deviceId = deviceId;
+  if (form.get('result')) params.result = form.get('result');
   return { kind: form.get('kind'), params };
 }
 
@@ -213,7 +231,7 @@ async function act(method, params) {
     if (current !== token) return;
     if (data?.ok === false || data?.results?.some(result => result.ok === false)) {
       hint(data?.message ?? '部分操作失败，请检查设备状态', true);
-    } else if (method === 'control.set' || method === 'access.open') {
+    } else if (method === 'control.set' || method === 'access.open' || method === 'access.lock') {
       hint('已收到回执，正在读取设备状态…');
       const confirmed = await confirmState(method, params, current);
       if (current === token) {
@@ -239,8 +257,8 @@ async function act(method, params) {
 }
 
 async function confirmState(method, params, current) {
-  const capability = method === 'access.open' ? 'lock_state' : params.capability;
-  const target = method === 'access.open' ? 'unlocked' : params.value;
+  const capability = method.startsWith('access.') ? 'lock_state' : params.capability;
+  const target = method === 'access.open' ? 'unlocked' : method === 'access.lock' ? 'locked' : params.value;
   for (let attempt = 0; attempt < 5 && current === token; attempt += 1) {
     if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 180));
     if (current !== token) return false;
@@ -284,7 +302,7 @@ function controlFor(device, cap, value) {
   return label;
 }
 
-function deviceCard(device, roomName, values) {
+function deviceCard(device, roomName, values, sample) {
   const card = element('article');
   const kind = categories[device.category] ?? device.category;
   const heading = element('div', '', 'device-heading');
@@ -292,8 +310,14 @@ function deviceCard(device, roomName, values) {
   availability.dataset.state = device.online ? 'online' : 'offline';
   heading.append(element('h3', device.name), availability);
   card.append(heading, element('p', `${roomName} · ${kind}`, 'meta'));
-  const details = Object.entries(values).filter(([key]) => labels[key])
+  const isEnvironment = device.category === 'sensor' && device.capabilities.some(cap => cap.kind === 'temperature');
+  const details = Object.entries(values).filter(([key]) => labels[key] && !(isEnvironment && ['temperature', 'humidity'].includes(key)))
     .map(([key, value]) => `${labels[key]} ${displayValue(key, value)}`);
+  if (isEnvironment) {
+    details.unshift(sample
+      ? `${sample.temperature}℃ / ${sample.humidity}% · ${sample.current ? '当前读数' : '历史读数'}`
+      : '温湿度数据不可用');
+  }
   if (details.length) card.append(element('p', details.join(' · ')));
 
   const controls = element('div', '', 'controls');
@@ -308,6 +332,7 @@ function deviceCard(device, roomName, values) {
         unlock.querySelector('input').value = '';
         unlock.showModal();
       }));
+      controls.append(button('上锁', () => act('access.lock', { deviceId: device.id })));
     } else if (device.category !== 'lock') {
       for (const cap of writable.filter(cap => labels[cap.kind])) {
         controls.append(controlFor(device, cap, values[cap.kind]));
@@ -337,7 +362,7 @@ function updateDevices(snapshot) {
 
 function renderDevices() {
   if (!devicesSnapshot) return;
-  const { devices, areas, states } = devicesSnapshot;
+  const { devices, areas, states, environment = {} } = devicesSnapshot;
   const room = new Map(areas.map(area => [area.id, area.name]));
   const ids = new Set(devices.map(device => device.id));
   for (const [id, card] of cards) {
@@ -350,13 +375,14 @@ function renderDevices() {
   for (const device of devices) {
     const roomName = room.get(device.areaId) ?? '未分配';
     const values = states[device.id] ?? {};
+    const sample = environment[device.id];
     const permissions = JSON.stringify([role, device.online, device.capabilities]);
-    const key = JSON.stringify([device.name, roomName, device.category, values, permissions]);
+    const key = JSON.stringify([device.name, roomName, device.category, values, sample, permissions]);
     let card = cards.get(device.id);
     const editing = card?.permissions === permissions && card.node.contains(document.activeElement)
       && document.activeElement.matches('.controls input, .controls select');
     if (card?.key !== key && !editing) {
-      const node = deviceCard(device, roomName, values);
+      const node = deviceCard(device, roomName, values, sample);
       if (card) card.node.replaceWith(node);
       else deviceGrid.append(node);
       card = { node, key, permissions };
@@ -404,12 +430,41 @@ async function refresh() {
       renderRoutines(scenes.scenes, automations.automations);
     }
     setConnection('online');
+    if (maintenance.open) refreshMaintenance();
   } catch (err) {
     if (current !== token || version !== actionVersion) return;
     if (err instanceof ConnectionError) setConnection('offline');
     else hint(err.message, true);
   } finally {
     refreshing = false;
+  }
+}
+
+async function refreshMaintenance(method, params) {
+  if (role !== 'admin' || maintenanceBusy || connection.dataset.state !== 'online') return;
+  const current = token;
+  maintenanceBusy = true;
+  motionToggle.disabled = true;
+  upgradeStage.disabled = true;
+  upgradeApply.disabled = true;
+  try {
+    if (method) await call(method, params);
+    const [motion, upgrade] = await Promise.all([call('lighting.motion.get'), call('ops.upgrade.status')]);
+    if (current !== token) return;
+    motionEnabled = motion.enabled;
+    motionStatus.textContent = motionEnabled ? '人体感应联动已启用' : '人体感应联动已停用';
+    motionToggle.textContent = motionEnabled ? '停用联动' : '启用联动';
+    motionToggle.disabled = false;
+    upgradeStatus.textContent = !upgrade.enabled ? '未配置在线升级' : [
+      `当前版本 ${upgrade.current}`, upgradePhases[upgrade.phase],
+      upgrade.candidate && `目标版本 ${upgrade.candidate.release}`, upgrade.message,
+    ].filter(Boolean).join(' · ');
+    upgradeStage.disabled = !upgrade.enabled || ['downloading', 'staged', 'restarting'].includes(upgrade.phase);
+    upgradeApply.disabled = !upgrade.canApply || upgrade.phase !== 'staged';
+  } catch (err) {
+    if (current === token) hint(err.message, true);
+  } finally {
+    maintenanceBusy = false;
   }
 }
 
@@ -429,6 +484,10 @@ areaSelect.addEventListener('change', () => {
 auditForm.addEventListener('submit', event => { event.preventDefault(); runAudit('query'); });
 document.querySelector('#audit-export').addEventListener('click', () => runAudit('export'));
 auditNext.addEventListener('click', () => runAudit('next'));
+maintenance.addEventListener('toggle', () => { if (maintenance.open) refreshMaintenance(); });
+motionToggle.addEventListener('click', () => refreshMaintenance('lighting.motion.set', { enabled: !motionEnabled }));
+upgradeStage.addEventListener('click', () => refreshMaintenance('ops.upgrade.stage'));
+upgradeApply.addEventListener('click', () => refreshMaintenance('ops.upgrade.apply'));
 
 login.addEventListener('submit', async event => {
   event.preventDefault();
@@ -440,6 +499,7 @@ login.addEventListener('submit', async event => {
     token = auth.token;
     role = auth.role;
     auditPanel.hidden = role !== 'admin';
+    maintenance.hidden = role !== 'admin';
     document.querySelector('#role').textContent = `${auth.user.displayName} · ${roles[role]}`;
     login.reset();
     login.hidden = true;

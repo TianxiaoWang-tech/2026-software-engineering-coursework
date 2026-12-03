@@ -42,6 +42,14 @@
         <h2>场景与自动化</h2>
         <div id="routine-list"></div>
       </section>
+      <details id="maintenance" hidden>
+        <summary>网关维护</summary>
+        <p id="motion-status" role="status"></p>
+        <button type="button" id="motion-toggle" class="secondary" disabled>切换人体感应联动</button>
+        <p id="upgrade-status" role="status"></p>
+        <button type="button" id="upgrade-stage" class="secondary" disabled>下载并验证升级</button>
+        <button type="button" id="upgrade-apply" disabled>应用升级并重启</button>
+      </details>
       <details id="audit" hidden>
         <summary>审计与开锁记录</summary>
         <form id="audit-query">
@@ -50,6 +58,10 @@
           </label>
           <label>开始时间 <input type="datetime-local" name="from"></label>
           <label>结束时间 <input type="datetime-local" name="to"></label>
+          <label>设备标识 <input type="text" name="deviceId" maxlength="256"></label>
+          <label>结果
+            <select name="result"><option value="">全部</option><option value="success">成功</option><option value="failure">失败</option></select>
+          </label>
           <button type="submit">查询记录</button>
           <button type="button" id="audit-export" class="secondary">导出日志</button>
         </form>

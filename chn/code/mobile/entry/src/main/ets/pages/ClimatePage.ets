@@ -7,7 +7,7 @@
  */
 
 import { gateway } from '../net/GatewayClient';
-import { AcCapabilityProfile, BRAND_LABEL, CapabilityDescriptor, DeviceIdParams, DeviceListResult, DeviceRecord, StateMap } from '../model/Types';
+import { AcCapabilityProfile, BRAND_LABEL, CapabilityDescriptor, DeviceIdParams, DeviceRecord, EnvironmentReading, StateMap } from '../model/Types';
 import { promptAction } from '@kit.ArkUI';
 
 const MODE_LABEL: Map<string, string> = new Map<string, string>([
@@ -21,27 +21,48 @@ const FAN_LABEL: Map<string, string> = new Map<string, string>([
 @Component
 struct ClimatePage {
   @State devices: DeviceRecord[] = [];
+  @State environment: Record<string, EnvironmentReading> = {};
   @State states: Record<string, StateMap> = {};
   @State profiles: Record<string, AcCapabilityProfile> = {};
   @State selected: string = '';
+  @State loadingFailed: boolean = false;
+  @State pending: boolean = false;
+  @StorageProp('gatewayConnected') connected: boolean = false;
+  private refreshing: boolean = false;
+  private pollTimer: number = -1;
 
   aboutToAppear(): void {
     this.refresh();
+    this.pollTimer = setInterval(() => this.refresh(), 1500);
+  }
+
+  aboutToDisappear(): void {
+    clearInterval(this.pollTimer);
   }
 
   async refresh(): Promise<void> {
-    const data = (await gateway.loadDevices()) as DeviceListResult;
-    if (!data) return;
-    this.devices = data.devices;
-    this.states = data.states;
-    const acs = this.devices.filter((d) => d.category === 'ac');
-    if (this.selected === '' && acs.length > 0) this.selected = acs[0].id;
-    for (const ac of acs) {
-      if (!this.profiles[ac.id]) {
-        const params: DeviceIdParams = { deviceId: ac.id };
-        const res = await gateway.request<AcCapabilityProfile>('climate.profile', params);
-        if (res.ok && res.data) this.profiles[ac.id] = res.data;
+    if (this.refreshing || !this.connected) return;
+    this.refreshing = true;
+    try {
+      const data = await gateway.loadDevices();
+      this.loadingFailed = !data;
+      if (!data) return;
+      this.devices = data.devices;
+      this.states = data.states;
+      this.environment = data.environment ?? {};
+      const acs = this.acs();
+      if (!this.selectedDevice()) this.selected = acs[0]?.id ?? '';
+      for (const ac of acs) {
+        if (!this.profiles[ac.id]) {
+          const params: DeviceIdParams = { deviceId: ac.id };
+          const res = await gateway.request<AcCapabilityProfile>('climate.profile', params);
+          if (res.ok && res.data) this.profiles[ac.id] = res.data;
+        }
       }
+    } catch {
+      this.loadingFailed = true;
+    } finally {
+      this.refreshing = false;
     }
   }
 
@@ -50,7 +71,9 @@ struct ClimatePage {
   }
 
   private sensors(): DeviceRecord[] {
-    return this.devices.filter((d) => d.category === 'sensor');
+    return this.devices.filter((d: DeviceRecord): boolean => d.category === 'sensor'
+      && d.capabilities.some((cap: CapabilityDescriptor): boolean => cap.kind === 'temperature')
+      && d.capabilities.some((cap: CapabilityDescriptor): boolean => cap.kind === 'humidity'));
   }
 
   private selectedDevice(): DeviceRecord | undefined {
@@ -62,7 +85,7 @@ struct ClimatePage {
     if (!d) return false;
     const cap: CapabilityDescriptor | undefined = d.capabilities.find(
       (c: CapabilityDescriptor): boolean => c.kind === kind);
-    return cap !== undefined && cap.allowed !== false;
+    return cap !== undefined && cap.writable && cap.allowed !== false;
   }
 
   private hasAnyControl(): boolean {
@@ -76,9 +99,33 @@ struct ClimatePage {
   }
 
   private async apply(capability: string, value: boolean | number | string): Promise<void> {
-    const res = await gateway.control(this.selected, capability, value);
-    if (!res.ok) promptAction.showToast({ message: res.message ?? '控制失败' });
-    setTimeout(() => this.refresh(), 200);
+    if (!this.connected || !this.selectedDevice()?.online || this.pending || !this.allowed(capability)) return;
+    const id = this.selected;
+    this.pending = true;
+    try {
+      const res = await gateway.control(id, capability, value);
+      if (!res.ok) {
+        promptAction.showToast({ message: res.message ?? '控制失败' });
+        return;
+      }
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        if (attempt > 0) await new Promise<void>(resolve => { setTimeout(resolve, 200); });
+        const data = await gateway.loadDevices();
+        if (data?.devices.some((device: DeviceRecord): boolean => device.id === id && device.online)
+          && data.states[id]?.[capability] === value) {
+          this.devices = data.devices;
+          this.states = data.states;
+          this.environment = data.environment ?? {};
+          promptAction.showToast({ message: '已确认空调状态' });
+          return;
+        }
+      }
+      promptAction.showToast({ message: '已收到回执，空调状态尚未确认' });
+    } catch {
+      promptAction.showToast({ message: '网关通信异常，空调结果尚未确认' });
+    } finally {
+      this.pending = false;
+    }
   }
 
   @Builder
@@ -97,17 +144,29 @@ struct ClimatePage {
   build() {
     Column({ space: 12 }) {
       Text('温湿度 / 空调').fontSize(22).fontWeight(FontWeight.Bold).width('92%').margin({ top: 16 })
+      if (!this.connected || this.loadingFailed) {
+        Text(!this.connected ? '网关连接已断开' : '设备状态读取失败')
+          .fontSize(12).fontColor('#B42318').width('92%')
+      }
 
       // 温湿度卡片（FR-3.1）
       Row({ space: 10 }) {
         ForEach(this.sensors(), (s: DeviceRecord) => {
           Column({ space: 2 }) {
             Text(s.name).fontSize(11).fontColor('#888')
-            Text(`${this.states[s.id]?.temperature ?? '--'}℃ / ${this.states[s.id]?.humidity ?? '--'}%`)
-              .fontSize(15).fontWeight(FontWeight.Medium)
+            if (this.environment[s.id]) {
+              Text(`${this.environment[s.id].temperature}℃ / ${this.environment[s.id].humidity}%`)
+                .fontSize(15).fontWeight(FontWeight.Medium)
+              Text(this.connected && !this.loadingFailed && this.environment[s.id].current
+                ? '当前读数'
+                : '历史读数 · ' + new Date(this.environment[s.id].at).toLocaleTimeString())
+                .fontSize(11).fontColor('#666')
+            } else {
+              Text('数据不可用').fontSize(12).fontColor('#666')
+            }
           }
           .padding(10).layoutWeight(1).backgroundColor(Color.White).borderRadius(10)
-        })
+        }, (s: DeviceRecord): string => s.id + (s.online ? ':online' : ':offline'))
       }.width('92%')
 
       // 空调选择（多品牌并列，FR-3.4）
@@ -132,6 +191,9 @@ struct ClimatePage {
       }
 
       if (this.selected !== '') {
+        if (this.pending || !this.connected || !this.selectedDevice()?.online) {
+          Text(this.pending ? '执行中…' : '空调当前不可用').fontSize(12).width('92%')
+        }
         Column({ space: 14 }) {
           Row() {
             Text(this.devices.find((d) => d.id === this.selected)?.name ?? '')
@@ -139,6 +201,7 @@ struct ClimatePage {
             Blank()
             if (this.allowed('switch')) {
               Toggle({ type: ToggleType.Switch, isOn: this.states[this.selected]?.switch === true })
+                .enabled(this.connected && this.selectedDevice()?.online === true && !this.pending)
                 .onChange((on: boolean) => this.apply('switch', on))
             } else {
               Text('权限不足：开关未开放').fontSize(11).fontColor('#B42318')
@@ -221,6 +284,7 @@ struct ClimatePage {
             }
           }.width('100%')
         }
+        .enabled(this.connected && this.selectedDevice()?.online === true && !this.pending)
         .padding(16)
         .width('92%')
         .backgroundColor(Color.White)
