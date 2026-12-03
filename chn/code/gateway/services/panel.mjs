@@ -9,9 +9,11 @@ const ASSETS = new Map([
   ['/panel.js', ['panel.js', 'text/javascript; charset=utf-8']],
 ]);
 const METHODS = new Set([
-  'auth.login', 'auth.logout', 'device.list', 'control.set', 'access.open',
+  'auth.login', 'auth.logout', 'device.list', 'control.set', 'access.open', 'access.lock',
   'scene.list', 'scene.run', 'automation.list', 'automation.run',
   'access.logs', 'audit.list', 'audit.export',
+  'lighting.motion.get', 'lighting.motion.set',
+  'ops.upgrade.status', 'ops.upgrade.stage', 'ops.upgrade.apply',
 ]);
 
 function sendJson(res, status, body) {
