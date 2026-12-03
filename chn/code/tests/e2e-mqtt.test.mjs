@@ -204,6 +204,7 @@ test('e2e: Broker 停机期间的定时亮灯在恢复后自动补发', async ()
     await sim.stop();
     await broker.close();
     await Promise.all([config.keystore.file, config.persistenceFile].map(file => rm(file, { force: true })));
+    await rm(config.persistenceFile + '.audit', { recursive: true, force: true });
     await rmdir(dir);
   }
 });

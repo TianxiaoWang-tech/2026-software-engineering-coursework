@@ -74,6 +74,7 @@ test('offline automation: 最近一次定时设值跨重启恢复，门禁与手
   } finally {
     await current?.app.stop();
     await Promise.all([config.keystore.file, config.persistenceFile].map(file => rm(file, { force: true })));
+    await rm(config.persistenceFile + '.audit', { recursive: true, force: true });
     await rmdir(dir);
   }
 });
