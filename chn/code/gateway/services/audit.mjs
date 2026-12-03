@@ -67,13 +67,19 @@ export class AuditJournal {
   }
 }
 
-export function auditRange({ from, to } = {}, now) {
+export function auditRange({ from, to, deviceId, result } = {}, now) {
   if ((from !== undefined && !Number.isSafeInteger(from)) || (to !== undefined && !Number.isSafeInteger(to))
     || (from !== undefined && to !== undefined && from >= to)) {
     throw new AppError('日志时间范围无效', { code: ErrorCode.BAD_PARAMS });
   }
+  if ((deviceId !== undefined && (typeof deviceId !== 'string' || !deviceId || deviceId.length > 256))
+    || (result !== undefined && !['success', 'failure'].includes(result))) {
+    throw new AppError('日志设备或结果筛选无效', { code: ErrorCode.BAD_PARAMS });
+  }
   const cutoff = now - AUDIT_RETENTION_MS;
-  return entry => entry.at > cutoff && (from === undefined || entry.at >= from) && (to === undefined || entry.at < to);
+  return entry => entry.at > cutoff && (from === undefined || entry.at >= from) && (to === undefined || entry.at < to)
+    && (deviceId === undefined || (entry.deviceId ?? entry.target) === deviceId)
+    && (result === undefined || entry.result === result);
 }
 
 export function pageLogs(records, { limit = 50, beforeId } = {}, accepts) {

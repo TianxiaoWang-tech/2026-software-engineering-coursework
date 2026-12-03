@@ -240,7 +240,11 @@ export class GatewayApp {
   async start({ withMqtt = null } = {}) {
     if (this.started) return this;
 
-    const saved = this.persistence?.load() ?? null;
+    this.initSecurity();
+    const saved = this.persistence?.load(this.keystore) ?? null;
+    if (typeof saved?.lightingMotionEnabled === 'boolean') {
+      this.lighting.config.motionEnabled = saved.lightingMotionEnabled;
+    }
     if (saved) {
       this.removedDevices = new Set(saved.removedDevices ?? []);
     }
@@ -251,7 +255,6 @@ export class GatewayApp {
     this.registry.addArea({ id: 'corridor', name: '走廊', sort: 4 });
     this.registry.addArea({ id: 'entrance', name: '玄关', sort: 5 });
 
-    this.initSecurity();
     if (this.persistence?.file) {
       this.auditJournal = new AuditJournal({
         directory: `${this.persistence.file}.audit`, keystore: this.keystore, now: this.now,
@@ -365,7 +368,10 @@ export class GatewayApp {
     if (typeof this.readRepairTimer.unref === 'function') this.readRepairTimer.unref();
 
     this.started = true;
-    this.persistNow();
+    if (!this.persistNow()) {
+      await this.stop();
+      throw new Error('网关状态写入失败');
+    }
     this.logger.info(`gateway started: ${this.registry.listDevices().length} devices`);
     return this;
   }
@@ -423,6 +429,7 @@ export class GatewayApp {
       gateways: this.gateways.toJSON(),
       automations: this.automations.toJSON(),
       automationMinutes: [...this.automations.firedMinute],
+      lightingMotionEnabled: this.lighting.config.motionEnabled,
       offlineAutomationActions: this.automations.offlineQueue.toJSON(),
       scenes: this.scenes.toJSON(),
       deviceOverrides: this.registry.listDevices().map((d) => ({

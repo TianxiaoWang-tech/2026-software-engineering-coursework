@@ -77,8 +77,11 @@ export class ClimateService {
     const adapter = this.adapters.get(device.brand);
 
     if (!adapter) {
-      // 没有品牌适配器：退化为通用能力下发（例如仿真空调未注册品牌）
-      return this.control.control({ deviceId, capability, value, actor });
+      // SimAir 是项目内置的 LAN 仿真型号，直接使用 LanDriver 的协议映射。
+      if (device.protocol === 'lan' && device.brand === 'SimAir') {
+        return this.control.control({ deviceId, capability, value, actor });
+      }
+      return { ok: false, reason: FailReason.UNSUPPORTED, message: '该空调品牌未配置协议适配器' };
     }
 
     const cmd = { msgId: randomId('ac_'), capability, value };

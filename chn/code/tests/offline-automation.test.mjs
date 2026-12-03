@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
+import { mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GatewayApp } from '../gateway/app.mjs';
@@ -57,7 +57,7 @@ test('offline automation: 最近一次定时设值跨重启恢复，门禁与手
     at += minute;
     await app.automations.tick();
     assert.deepEqual(current.applied, []);
-    const saved = JSON.parse(await readFile(config.persistenceFile, 'utf8'));
+    const saved = app.persistence.load();
     assert.deepEqual(saved.offlineAutomationActions.map(item => item.action), [{ ...lamp, value: false }]);
     await app.stop();
     current = null;

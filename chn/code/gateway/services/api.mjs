@@ -12,6 +12,7 @@
 
 import { AppError, ErrorCode } from '../core/errors.mjs';
 import { auditRange, exportLogs, pageLogs } from './audit.mjs';
+import { ReleaseService } from './upgrade.mjs';
 
 /** 只读方法：任何已登录角色可用 */
 const READ_ONLY = new Set([
@@ -25,6 +26,7 @@ const READ_ONLY = new Set([
   'access.logs',
   'climate.profile',
   'ops.selfCheck',
+  'lighting.motion.get',
 ]);
 
 /** 管理方法：仅 admin */
@@ -52,10 +54,14 @@ const ADMIN_ONLY = new Set([
   'member.resetPassword',
   'audit.list',
   'audit.export',
+  'lighting.motion.set',
+  'ops.upgrade.status',
+  'ops.upgrade.stage',
+  'ops.upgrade.apply',
 ]);
 
 const AUDIT_FAILURE = new Set([
-  ...ADMIN_ONLY, 'auth.login', 'auth.logout', 'auth.changePassword', 'access.open',
+  ...ADMIN_ONLY, 'auth.login', 'auth.logout', 'auth.changePassword', 'access.open', 'access.lock',
   'control.set', 'scene.run', 'automation.run',
 ]);
 const auditTarget = params => {
@@ -64,9 +70,10 @@ const auditTarget = params => {
 };
 
 export class ApiService {
-  constructor({ app, logger = null }) {
+  constructor({ app, logger = null, upgrades = new ReleaseService() }) {
     this.app = app;
     this.logger = logger ?? app.logger;
+    this.upgrades = upgrades;
     this.handlers = {
       'auth.login': this.login,
       'auth.logout': this.logout,
@@ -89,6 +96,8 @@ export class ApiService {
       'gateway.selectDevices': this.gatewaySelectDevices,
       'state.get': this.stateGet,
       'climate.profile': this.climateProfile,
+      'lighting.motion.get': this.lightingMotionGet,
+      'lighting.motion.set': this.lightingMotionSet,
       'control.set': this.controlSet,
       'scene.list': this.sceneList,
       'scene.run': this.sceneRun,
@@ -104,10 +113,14 @@ export class ApiService {
       'member.delete': this.memberDelete,
       'member.resetPassword': this.memberResetPassword,
       'access.open': this.accessOpen,
+      'access.lock': this.accessLock,
       'access.logs': this.accessLogs,
       'audit.list': this.auditList,
       'audit.export': this.auditExport,
       'ops.selfCheck': this.selfCheck,
+      'ops.upgrade.status': this.upgradeStatus,
+      'ops.upgrade.stage': this.upgradeStage,
+      'ops.upgrade.apply': this.upgradeApply,
     };
   }
 
@@ -209,8 +222,16 @@ export class ApiService {
 
   async deviceList(_params, session) {
     const snapshot = this.app.permissions.snapshotForRole(this.app.registry.snapshot(), session.role);
+    const environment = {};
+    for (const device of snapshot.devices) {
+      const state = snapshot.states[device.id];
+      if (!Object.hasOwn(state, 'temperature') || !Object.hasOwn(state, 'humidity')) continue;
+      const sample = this.app.registry.environmentSample(device.id);
+      if (sample) environment[device.id] = sample;
+    }
     return {
       ...snapshot,
+      environment,
       pending: session.role === 'admin' ? this.app.devices.listPending() : [],
       gateways: session.role === 'admin' ? this.app.gateways.list() : [],
     };
@@ -337,8 +358,8 @@ export class ApiService {
   /* ------------------------------ 写操作 ------------------------------ */
 
   async deviceAdd({ descriptor }, session) {
-    this.app.clearDeviceRemoved([descriptor.id]);
     const record = await this.app.devices.addDevice(descriptor);
+    this.app.clearDeviceRemoved([record.id]);
     this.app.permissions.ensureDevice(record);
     this.app.schedulePersist();
     this.app.recordAudit({ userId: session.userId, action: 'device.add', target: record.id, result: 'success' });
@@ -391,7 +412,7 @@ export class ApiService {
     this.app.permissions.assertCanControl(session.role, deviceId, capability);
 
     if (device.category === 'lock') {
-      throw new AppError('门禁开锁请使用 access.open（需二次确认）', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
+      throw new AppError('请使用专用门禁接口，开锁需二次确认', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
     }
 
     let result;
@@ -502,6 +523,53 @@ export class ApiService {
     }
     this.app.recordAudit({ userId: session.userId, action: 'access.open', target: deviceId });
     return result;
+  }
+
+  async accessLock({ deviceId }, session) {
+    this.app.permissions.assertCanControl(session.role, deviceId, 'lock');
+    const result = await this.app.access.lock({ deviceId, userId: session.userId });
+    if (!result.ok) throw new AppError(result.message ?? '上锁失败', { code: codeOfReason(result.reason), reason: result.reason });
+    this.app.recordAudit({ userId: session.userId, action: 'access.lock', target: deviceId });
+    return result;
+  }
+
+  async lightingMotionGet() {
+    return { enabled: this.app.lighting.config.motionEnabled };
+  }
+
+  async lightingMotionSet({ enabled }, session) {
+    if (typeof enabled !== 'boolean') throw new AppError('联动状态必须为布尔值', { code: ErrorCode.BAD_PARAMS });
+    const lighting = this.app.lighting;
+    const previous = lighting.config.motionEnabled;
+    lighting.config.motionEnabled = enabled;
+    if (!this.app.persistNow()) {
+      lighting.config.motionEnabled = previous;
+      throw new AppError('联动配置写入失败', { code: ErrorCode.INTERNAL });
+    }
+    if (!enabled) lighting.resetMotionTracking();
+    this.app.recordAudit({ userId: session.userId, action: 'lighting.motion.set' });
+    return { enabled };
+  }
+
+  upgradeStatus() {
+    return this.upgrades.getStatus();
+  }
+
+  upgradeStage(_params, session) {
+    const status = this.upgrades.getStatus();
+    if (!status.enabled || status.phase === 'restarting') return this.upgrades.stage();
+    if (this.upgrades.downloading || status.phase === 'staged') return status;
+    this.upgrades.stage().then(
+      () => this.app.recordAudit({ userId: session.userId, action: 'ops.upgrade.stage' }),
+      error => this.app.recordAudit({ userId: session.userId, action: 'ops.upgrade.stage', result: 'failure', code: error.code }),
+    );
+    return this.upgrades.getStatus();
+  }
+
+  upgradeApply(_params, session) {
+    const status = this.upgrades.apply();
+    this.app.recordAudit({ userId: session.userId, action: 'ops.upgrade.apply' });
+    return status;
   }
 
   /* ------------------------------ 成员 ------------------------------ */

@@ -10,6 +10,7 @@
  */
 
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { GatewayApp } from './app.mjs';
 import { ApiService } from './services/api.mjs';
 import { GatewayWsServer, loadTlsConfig } from './services/ws.mjs';
@@ -17,6 +18,7 @@ import { createLocalPanel } from './services/panel.mjs';
 import { MqttBroker } from './drivers/mqtt/broker.mjs';
 import { loadMqttOptions, mqttEndpoint } from './drivers/mqtt/options.mjs';
 import { createLogger } from './core/log.mjs';
+import { ReleaseService } from './services/upgrade.mjs';
 
 function parseArgs(argv) {
   const args = {
@@ -128,6 +130,13 @@ async function main() {
   }
 
   let broker = null;
+  const upgrades = new ReleaseService({
+    directory: process.env.GATEWAY_RELEASE_DIR,
+    publicKey: process.env.GATEWAY_RELEASE_PUBLIC_KEY && readFileSync(process.env.GATEWAY_RELEASE_PUBLIC_KEY),
+    url: process.env.GATEWAY_RELEASE_URL,
+    current: Number(process.env.GATEWAY_RELEASE_NUMBER ?? 0),
+    restart: process.send && (() => setTimeout(() => shutdown('软件升级'), 500)),
+  });
   let mqtt = args.mqtt && !args.broker
     ? loadMqttOptions({ ...args.mqttOptions, port: args.mqttOptions.port ?? args.brokerPort })
     : null;
@@ -155,11 +164,12 @@ async function main() {
 
   await app.start({ withMqtt: args.mqtt });
 
-  const api = new ApiService({ app });
+  const api = new ApiService({ app, upgrades });
   const ws = new GatewayWsServer({ api, app, logger: logger.child('ws'), host: args.host, port: args.port, tls });
   const info = await ws.listen();
   const panel = args.panelPort === undefined ? null : createLocalPanel({ api, port: args.panelPort });
   const panelUrl = await panel?.listen();
+  app.recordAudit({ userId: null, action: 'gateway.start' });
 
   console.log('');
   console.log('  家居设备控制系统 · OpenHarmony 网关');
@@ -173,8 +183,12 @@ async function main() {
   console.log('  契约指纹  :', app.keystore?.fingerprint);
   console.log('');
 
+  let stopping = false;
   const shutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
     logger.info(`收到 ${signal}，正在关闭…`);
+    app.recordAudit({ userId: null, action: 'gateway.stop' });
     await panel?.close();
     await ws.close();
     await app.stop();
@@ -183,6 +197,10 @@ async function main() {
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
+  if (process.send) {
+    process.on('message', message => { if (message?.type === 'gateway.shutdown') shutdown('启动器退出'); });
+    process.send({ type: 'gateway.ready' });
+  }
 }
 
 main().catch((err) => {
