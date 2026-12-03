@@ -130,6 +130,7 @@ node scripts/test-all.mjs
 | MQTT TLS | 网关、独立模拟器接入外部 Broker，已验证鉴权和重启恢复。见 [部署与验收](../../wlq/documents/MQTT设备侧加密联调.md) |
 | 本地面板 | 使用 `--panel-port 8780` 启用，见 [集成与本地面板验收](../../wlq/documents/A9集成与本地面板验收.md) |
 | 审计与开锁记录 | 加密落盘、按权限查询和管理员导出。见 [审计与权限验收](../../wlq/documents/A9审计与权限验收.md) |
+| V1.4 仿真验收 | 七个用例的复测步骤、状态加密与网关在线升级。见 [V1.4 需求验收](../../wlq/documents/A9需求V1.4验收.md) |
 | 开发板部署 | ⚠ 待硬件 |
 
 上机截图见 [使用手册 第 9 节](docs/04-manual.md)；构建与复现步骤见 [HAP 构建指南 第 8 节](docs/08-build-guide.md)。
