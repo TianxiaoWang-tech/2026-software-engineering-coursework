@@ -140,6 +140,7 @@ test('api: 自检返回各项状态（FR-8.1）', async () => {
     const res = await api.call({ method: 'ops.selfCheck', token: login.data.token });
     assert.ok(res.data.checks.length >= 5);
     assert.ok(res.data.checks.find((c) => c.name === '品牌适配器').detail.includes('gree'));
+    assert.equal(typeof res.data.metrics.eventsSent, 'number');
   } finally {
     await app.stop();
   }
@@ -183,13 +184,51 @@ test('ws: 客户端收到状态推送事件', async () => {
     await client.connect();
     await client.login('admin', 'admin12345');
     const events = [];
-    client.on('event', (e) => events.push(e));
+    client.on('event', (e) => {
+      if (e.event === 'state.batch') events.push(e);
+    });
 
     await client.request('control.set', { deviceId: 'sim-light-living', capability: 'switch', value: true });
     await delay(120);
 
     assert.ok(events.length > 0, '应收到推送');
-    assert.equal(events[0].event, 'state.changed');
+    assert.equal(events[0].event, 'state.batch');
+    assert.equal(typeof events[0].data.revision, 'number');
+  } finally {
+    client.close();
+    await ws.close();
+    await app.stop();
+  }
+});
+
+test('ws: 登录快照、事件序号、ACK 与主动 resync', async () => {
+  const { app, api } = await makeStack();
+  const ws = new GatewayWsServer({ api, app, logger: silent, port: 0 });
+  const info = await ws.listen();
+  const client = new GatewayClient({ port: info.port });
+  try {
+    const events = [];
+    client.on('event', (e) => events.push(e));
+    await client.connect();
+    await client.login('admin', 'admin12345');
+    await delay(80);
+    assert.ok(events.some((e) => e.event === 'state.snapshot'), '登录后应收到快照');
+    assert.equal(typeof events.find((e) => e.event === 'state.snapshot').seq, 'number');
+
+    await client.request('control.set', { deviceId: 'sim-light-living', capability: 'switch', value: true });
+    await delay(80);
+    const batch = events.find((e) => e.event === 'state.batch');
+    assert.ok(batch);
+    assert.equal(typeof batch.seq, 'number');
+    assert.equal(typeof batch.data.revision, 'number');
+    assert.ok(app.metrics.eventsSent >= 2);
+    assert.ok(app.metrics.acksReceived >= 1);
+
+    const before = events.filter((e) => e.event === 'state.snapshot').length;
+    await client.request('event.resync', { lastSeq: 0 });
+    await delay(80);
+    assert.ok(events.filter((e) => e.event === 'state.snapshot').length > before);
+    assert.ok(app.metrics.acksReceived >= 2);
   } finally {
     client.close();
     await ws.close();

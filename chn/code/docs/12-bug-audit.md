@@ -118,6 +118,7 @@ App 订阅的是网关，网关订阅设备。事件链路本身是通的，`sta
 - 自动化动作是 `lock=true` 且执行成功时，写入一条：
   - `method: automation`
   - `note: 自动化「xxx」开门`
+- 网关新增 `access_logged` 事件，WebSocket 推送 `access.logged` 给 App；App 不再只依赖 `access.logs` 轮询；
 - 测试：`automation: 自动化开门会写入开锁记录`。
 
 ### BUG-24 / BUG-25 首屏设备与门锁实时状态
@@ -261,8 +262,8 @@ App 订阅的是网关，网关订阅设备。事件链路本身是通的，`sta
 ## 3. 重检结果
 
 ```text
-tests 75
-pass 75
+tests 77
+pass 77
 fail 0
 ```
 

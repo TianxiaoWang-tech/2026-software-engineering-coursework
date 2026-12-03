@@ -19,6 +19,8 @@ import {
   GatewayRecord,
   GatewayAddParams,
   GatewayIdParams,
+  GatewayDeviceList,
+  GatewaySelectParams,
   DeviceAcl,
   DeviceAclParams,
   DeviceIdParams,
@@ -59,6 +61,12 @@ interface PushEvent {
   event: string;
   at: number;
   data: Object;
+  eventId?: string;
+  seq?: number;
+}
+
+interface EventCursorParams {
+  lastSeq: number;
 }
 
 interface LoginConnection {
@@ -86,6 +94,9 @@ export class GatewayClient {
   private connection: LoginConnection | null = null;
   private sendTail: Promise<void> = Promise.resolve();
   private eventListeners: GatewayEventListener[] = [];
+  private lastEventSeq: number = 0;
+  private pendingAckSeq: number = 0;
+  private ackTimer: number = -1;
 
   /** 状态变化/告警推送回调（HomePage 订阅后实时刷新） */
   public onEvent: GatewayEventListener | null = null;
@@ -143,6 +154,8 @@ export class GatewayClient {
   connect(url: string): Promise<void> {
     if (this.ws) this.drop(this.ws, new Error('已切换网关连接'), false);
     return new Promise<void>((resolve, reject) => {
+      this.lastEventSeq = 0;
+      this.pendingAckSeq = 0;
       this.readyResolve = resolve;
       this.readyReject = reject;
 
@@ -195,6 +208,10 @@ export class GatewayClient {
     this.seq = 0;
     this.sendTail = Promise.resolve();
     this.token = '';
+    clearTimeout(this.ackTimer);
+    this.ackTimer = -1;
+    this.lastEventSeq = 0;
+    this.pendingAckSeq = 0;
     clearTimeout(this.handshakeTimer);
     this.readyReject?.(error);
     this.readyResolve = null;
@@ -309,6 +326,21 @@ export class GatewayClient {
 
     if (envelope.kind === 'evt') {
       const evt: PushEvent = JSON.parse(bodyText) as PushEvent;
+      const seq: number = typeof evt.seq === 'number' ? evt.seq : 0;
+      if (seq > 0) {
+        if (seq <= this.lastEventSeq) {
+          this.scheduleAck(this.lastEventSeq);
+          return;
+        }
+        if (evt.event !== 'state.snapshot' && seq !== this.lastEventSeq + 1) {
+          // 序号缺口：不应用乱序事件，要求网关补发快照。
+          const resyncParams: EventCursorParams = { lastSeq: this.lastEventSeq };
+          this.request<Object>('event.resync', resyncParams).catch(() => {});
+          return;
+        }
+        this.lastEventSeq = seq;
+        this.scheduleAck(seq);
+      }
       this.dispatchEvent(evt.event, evt.data);
       return;
     }
@@ -444,6 +476,18 @@ export class GatewayClient {
     return res.ok && res.data ? res.data['gateway'] : undefined;
   }
 
+  async getGatewayDevices(gatewayId: string): Promise<GatewayDeviceList | undefined> {
+    const params: GatewayIdParams = { gatewayId: gatewayId };
+    const res = await this.request<GatewayDeviceList>('gateway.devices', params);
+    return res.ok ? res.data : undefined;
+  }
+
+  async selectGatewayDevices(gatewayId: string, deviceIds: string[]): Promise<GatewayRecord | undefined> {
+    const params: GatewaySelectParams = { gatewayId: gatewayId, deviceIds: deviceIds };
+    const res = await this.request<Record<string, GatewayRecord>>('gateway.selectDevices', params);
+    return res.ok && res.data ? res.data['gateway'] : undefined;
+  }
+
   /* ------------------------------ 管理员：设备 ------------------------------ */
 
   async renameDevice(deviceId: string, name: string): Promise<boolean> {
@@ -552,6 +596,18 @@ export class GatewayClient {
     };
     const res = await this.request<Object>('automation.acl.set', params);
     return res.ok;
+  }
+
+  private scheduleAck(seq: number): void {
+    this.pendingAckSeq = seq;
+    if (this.ackTimer >= 0) return;
+    this.ackTimer = setTimeout(() => {
+      this.ackTimer = -1;
+      const lastSeq: number = this.pendingAckSeq;
+      if (lastSeq <= 0) return;
+      const ackParams: EventCursorParams = { lastSeq: lastSeq };
+      this.request<Object>('event.ack', ackParams).catch(() => {});
+    }, 150);
   }
 
   close(): void {

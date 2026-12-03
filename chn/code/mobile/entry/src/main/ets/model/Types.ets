@@ -64,9 +64,28 @@ export interface GatewayRecord {
   type: string;
   online: boolean;
   deviceIds: string[];
+  selectedDeviceIds?: string[];
   deviceCount: number;
   onlineCount: number;
   createdAt: number;
+}
+
+export interface GatewayDeviceOption {
+  id: string;
+  name: string;
+  category: string;
+  selected: boolean;
+  imported: boolean;
+}
+
+export interface GatewayDeviceList {
+  devices: GatewayDeviceOption[];
+  selectedDeviceIds: string[];
+}
+
+export interface GatewaySelectParams {
+  gatewayId: string;
+  deviceIds: string[];
 }
 
 export interface DeviceAcl {
@@ -150,10 +169,18 @@ export interface DeviceRecord {
 
 export type StateMap = Record<string, boolean | number | string>;
 
+export interface DeviceRevision {
+  revision: number;
+  updatedAt: number;
+  online: boolean;
+  stale: boolean;
+}
+
 export interface DeviceListResult {
   areas: Area[];
   devices: DeviceRecord[];
   states: Record<string, StateMap>;
+  revisions?: Record<string, DeviceRevision>;
   gateways?: GatewayRecord[];
   pending?: DeviceRecord[];
 }

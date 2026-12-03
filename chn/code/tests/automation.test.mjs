@@ -33,12 +33,16 @@ test('automation: 自动化开门会写入开锁记录', async () => {
         },
       },
     });
+    const pushed = [];
+    app.bus.on('access_logged', (event) => pushed.push(event.data));
+
     const run = await api.call({ method: 'automation.run', token, params: { automationId: 'auto-lock-log-test' } });
     assert.equal(run.ok, true);
 
     const log = app.access.listLogs().find((item) => item.method === 'automation');
     assert.ok(log);
     assert.match(log.note, /自动迎宾/);
+    assert.ok(pushed.some((item) => item.method === 'automation' && item.deviceId === 'sim-lock-front'));
   } finally {
     await app.stop();
   }

@@ -38,10 +38,24 @@ export class GatewayApp {
       logLevel: 'info',
       mqtt: { enabled: false, host: '127.0.0.1', port: 1883 },
       keystore: { file: null, passphrase: 'home-control-dev' },
+      readRepairMs: 30_000,
       ...config,
     };
     this.now = now;
     this.logger = logger ?? createLogger({ level: this.config.logLevel });
+    /** 推送可靠性指标，由 WS 服务更新，ops.selfCheck 读取。 */
+    this.metrics = {
+      clients: 0,
+      eventsSent: 0,
+      acksReceived: 0,
+      retries: 0,
+      queueDrops: 0,
+      resyncs: 0,
+      readRepairs: 0,
+      staleDevices: 0,
+    };
+    this.repairing = new Set();
+    this.readRepairTimer = null;
     this.persistence = persistence ?? (this.config.persistenceFile
       ? new PersistenceService({ file: this.config.persistenceFile, logger: this.logger })
       : null);
@@ -276,7 +290,11 @@ export class GatewayApp {
     if (savedGateways) {
       for (const g of savedGateways) {
         try {
-          await this.gateways.add({ endpoint: g.endpoint, name: g.name });
+          const restored = await this.gateways.add({ endpoint: g.endpoint, name: g.name });
+          if (Array.isArray(g.selectedDeviceIds)) {
+            const selection = await this.gateways.selectDevices(restored.id, g.selectedDeviceIds);
+            for (const deviceId of selection.removedDeviceIds) this.permissions.forgetDevice(deviceId);
+          }
         } catch (err) {
           this.logger.warn(`restore LAN gateway failed ${g.endpoint}: ${err.message}`);
         }
@@ -331,16 +349,38 @@ export class GatewayApp {
     this.sweepTimer = setInterval(() => this.registry.sweep(), 15_000);
     if (typeof this.sweepTimer.unref === 'function') this.sweepTimer.unref();
 
+    this.readRepairTimer = setInterval(() => this.readRepair(), this.config.readRepairMs);
+    if (typeof this.readRepairTimer.unref === 'function') this.readRepairTimer.unref();
+
     this.started = true;
     this.persistNow();
     this.logger.info(`gateway started: ${this.registry.listDevices().length} devices`);
     return this;
   }
 
+  /** 只对超过 TTL 的设备做补偿读，不做全量周期轮询。 */
+  readRepair() {
+    for (const gateway of this.gateways.gateways.values()) {
+      if (!gateway.driver || typeof gateway.driver.refreshState !== 'function') continue;
+      for (const deviceId of gateway.deviceIds ?? []) {
+        if (!this.registry.hasDevice(deviceId)) continue;
+        if (this.repairing.has(deviceId)) continue;
+        if (!this.registry.isDeviceStale(deviceId)) continue;
+        this.repairing.add(deviceId);
+        this.metrics.readRepairs += 1;
+        Promise.resolve(gateway.driver.refreshState(deviceId))
+          .catch((err) => this.logger.warn(`state read repair failed ${deviceId}: ${err.message}`))
+          .finally(() => this.repairing.delete(deviceId));
+      }
+    }
+  }
+
   async stop() {
     this.started = false;
     // 先落盘再断开网关，避免把“运行中的设备列表”写成空配置。
     clearInterval(this.sweepTimer);
+    if (this.readRepairTimer) clearInterval(this.readRepairTimer);
+    this.readRepairTimer = null;
     await this.automations.stop();
     this.persistNow();
     this.lighting.stop();

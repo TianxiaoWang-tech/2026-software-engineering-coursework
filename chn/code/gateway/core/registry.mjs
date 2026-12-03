@@ -79,6 +79,8 @@ export class Registry {
       online: desc.online ?? false,
       onlineAt: this.now(),
       createdAt: this.now(),
+      stateRevision: 0,
+      updatedAt: this.now(),
     };
     this.devices.set(record.id, record);
 
@@ -183,13 +185,42 @@ export class Registry {
     device.onlineAt = this.now();
     if (!device.online) {
       device.online = true;
-      this.bus.emit('availability', { deviceId, online: true });
+      this.bus.emit('availability', {
+        deviceId,
+        online: true,
+        revision: device.stateRevision ?? 0,
+        updatedAt: device.updatedAt ?? device.onlineAt,
+      });
     }
 
-    for (const change of changes) {
-      this.bus.emit('state_changed', { ...change, source });
+    if (changes.length > 0) {
+      device.stateRevision = (device.stateRevision ?? 0) + 1;
+      device.updatedAt = this.now();
+      const revision = device.stateRevision;
+      for (const change of changes) {
+        this.bus.emit('state_changed', { ...change, revision, updatedAt: device.updatedAt, source });
+      }
+      this.bus.emit('state_batch', {
+        deviceId,
+        revision,
+        updatedAt: device.updatedAt,
+        state: this.getState(deviceId),
+        changes,
+        source,
+      });
     }
     return changes;
+  }
+
+  /** 设备状态版本信息，用于快照、断线重连和缺口检测。 */
+  getDeviceMeta(deviceId) {
+    const device = this.getDevice(deviceId);
+    return {
+      revision: device.stateRevision ?? 0,
+      updatedAt: device.updatedAt ?? device.createdAt,
+      online: Boolean(device.online),
+      stale: this.now() - (device.updatedAt ?? device.createdAt) > this.staleMs,
+    };
   }
 
   /** 值校验与归一化：类型、范围、枚举（FR-1.8 / FR-3.7） */
@@ -239,8 +270,23 @@ export class Registry {
     const changed = d.online !== online;
     d.online = online;
     d.onlineAt = this.now();
-    if (!changed) return;
-    this.bus.emit('availability', { deviceId, online });
+    if (!changed) {
+      // 心跳携带状态版本，供中心网关判断是否需要补偿读。
+      this.bus.emit('heartbeat', {
+        deviceId,
+        online,
+        revision: d.stateRevision ?? 0,
+        updatedAt: d.updatedAt ?? d.onlineAt,
+        at: this.now(),
+      });
+      return;
+    }
+    this.bus.emit('availability', {
+      deviceId,
+      online,
+      revision: d.stateRevision ?? 0,
+      updatedAt: d.updatedAt ?? d.onlineAt,
+    });
     this.logger?.debug(`device ${deviceId} ${online ? 'online' : 'offline'}`);
   }
 
@@ -262,11 +308,20 @@ export class Registry {
     return this.now() - entity.updatedAt > (entity.staleAfterMs ?? this.staleMs);
   }
 
+  isDeviceStale(deviceId) {
+    const device = this.getDevice(deviceId);
+    return this.now() - (device.updatedAt ?? device.createdAt) > this.staleMs;
+  }
+
   /** 首屏所需的整体快照（对应 device.list 返回） */
   snapshot() {
     const states = {};
-    for (const d of this.devices.values()) states[d.id] = this.getState(d.id);
-    return { areas: this.listAreas(), devices: this.listDevices(), states };
+    const revisions = {};
+    for (const d of this.devices.values()) {
+      states[d.id] = this.getState(d.id);
+      revisions[d.id] = this.getDeviceMeta(d.id);
+    }
+    return { areas: this.listAreas(), devices: this.listDevices(), states, revisions };
   }
 }
 

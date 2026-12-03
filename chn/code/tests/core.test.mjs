@@ -112,6 +112,23 @@ test('Registry: setState 只广播真正变化的项', () => {
   assert.equal(changes.at(-1).oldValue, 50);
 });
 
+test('Registry: 状态版本单调递增并进入快照', () => {
+  const { reg } = makeRegistry();
+  reg.addArea({ id: 'living', name: '客厅' });
+  reg.addDevice(lightDescriptor());
+
+  assert.equal(reg.getDeviceMeta('light:living:1').revision, 0);
+  reg.setState('light:living:1', { switch: true, brightness: 50 });
+  assert.equal(reg.getDeviceMeta('light:living:1').revision, 1);
+  reg.setState('light:living:1', { brightness: 60 });
+  assert.equal(reg.getDeviceMeta('light:living:1').revision, 2);
+
+  const snapshot = reg.snapshot();
+  assert.equal(snapshot.revisions['light:living:1'].revision, 2);
+  assert.equal(typeof snapshot.revisions['light:living:1'].updatedAt, 'number');
+  assert.equal(typeof snapshot.revisions['light:living:1'].stale, 'boolean');
+});
+
 test('Registry: 未声明的能力上报被忽略而不是报错', () => {
   const { reg } = makeRegistry();
   reg.addArea({ id: 'living', name: '客厅' });

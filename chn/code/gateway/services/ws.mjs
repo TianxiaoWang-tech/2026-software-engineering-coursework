@@ -151,15 +151,25 @@ export class GatewayWsServer extends EventEmitter {
       session: null,
       unsubscribe: null,
       alive: true,
+      eventSeq: 0,
+      lastAckSeq: 0,
+      outbox: [],
+      retryTimer: null,
+      lastSnapshotAt: 0,
     };
     this.connections.add(conn);
     this.sockets.add(socket);
+    if (this.app?.metrics) this.app.metrics.clients = (this.app.metrics.clients ?? 0) + 1;
 
     socket.on('data', (chunk) => this.onData(conn, chunk));
     socket.on('close', () => {
+      conn.alive = false;
       this.connections.delete(conn);
       this.sockets.delete(socket);
       conn.unsubscribe?.();
+      if (conn.retryTimer) clearInterval(conn.retryTimer);
+      conn.retryTimer = null;
+      if (this.app?.metrics) this.app.metrics.clients = Math.max(0, (this.app.metrics.clients ?? 0) - 1);
       this.emit('disconnect');
     });
     socket.on('error', () => socket.destroy());
@@ -247,6 +257,20 @@ export class GatewayWsServer extends EventEmitter {
       return this.sendEnvelope(conn, envelope.id, { ok: false, code: 'BAD_PARAMS', message: '解密失败或报文被篡改' });
     }
 
+    // 可靠投递控制：ACK 与主动 resync 不进入业务 API。
+    if (request.method === 'event.ack') {
+      const ack = Number(request.params?.lastSeq ?? 0);
+      if (Number.isFinite(ack) && ack > conn.lastAckSeq) conn.lastAckSeq = Math.min(ack, conn.eventSeq);
+      conn.outbox = conn.outbox.filter((item) => item.seq > conn.lastAckSeq);
+      if (this.app?.metrics) this.app.metrics.acksReceived = (this.app.metrics.acksReceived ?? 0) + 1;
+      return this.sendEnvelope(conn, envelope.id, { ok: true, data: { lastSeq: conn.lastAckSeq } });
+    }
+    if (request.method === 'event.resync') {
+      if (this.app?.metrics) this.app.metrics.resyncs = (this.app.metrics.resyncs ?? 0) + 1;
+      this.sendSnapshot(conn);
+      return this.sendEnvelope(conn, envelope.id, { ok: true, data: { eventSeq: conn.eventSeq } });
+    }
+
     // 分发
     let response;
     try {
@@ -256,19 +280,24 @@ export class GatewayWsServer extends EventEmitter {
         conn.token = result.data.token;
         conn.session = this.app.sessions.verify(conn.token);
         conn.authed = true;
+        this.resetPushState(conn);
         this.subscribePush(conn);
       } else if (request.method === 'auth.logout') {
+        conn.eventSeq = 0;
+        conn.lastAckSeq = 0;
+        conn.outbox = [];
+        conn.unsubscribe?.();
+        conn.unsubscribe = null;
         conn.authed = false;
         conn.token = null;
         conn.session = null;
-        conn.unsubscribe?.();
-        conn.unsubscribe = null;
       }
     } catch (err) {
       const appErr = err instanceof AppError ? err : new AppError(err.message, { code: ErrorCode.INTERNAL });
       response = { ok: false, code: appErr.code, message: appErr.message };
     }
     this.sendEnvelope(conn, envelope.id, response);
+    if (request.method === 'auth.login' && conn.authed) this.sendSnapshot(conn);
   }
 
   /** 登录后推送状态变化与告警（移动端无需轮询），并按当前角色过滤。 */
@@ -288,6 +317,18 @@ export class GatewayWsServer extends EventEmitter {
       const data = event.data ?? {};
       if (event.type === 'state_changed') {
         if (!this.app.permissions.canReadCapability(role, data.deviceId, data.capability)) return;
+      } else if (event.type === 'state_batch') {
+        if (!this.app.permissions.canReadDevice(role, data.deviceId)) return;
+        data.changes = (data.changes ?? []).filter((change) =>
+          this.app.permissions.canReadCapability(role, data.deviceId, change.capability));
+        if (data.changes.length === 0) return;
+        const visibleState = {};
+        for (const [capability, value] of Object.entries(data.state ?? {})) {
+          if (this.app.permissions.canReadCapability(role, data.deviceId, capability)) {
+            visibleState[capability] = value;
+          }
+        }
+        data.state = visibleState;
       } else if (event.type === 'availability') {
         if (!this.app.permissions.canReadDevice(role, data.deviceId)) return;
       } else if (event.type === 'alarm') {
@@ -295,13 +336,79 @@ export class GatewayWsServer extends EventEmitter {
         if (deviceId && !this.app.permissions.canReadDevice(role, deviceId)) return;
       } else if (event.type === 'scene_executed') {
         if (!this.app.permissions.canRunScene(role, data.sceneId)) return;
+      } else if (event.type === 'access_logged') {
+        if (data.deviceId && !this.app.permissions.canReadDevice(role, data.deviceId)) return;
       }
-      const name = { state_changed: 'state.changed', availability: 'device.availability', alarm: 'alarm.push', scene_executed: 'scene.executed' }[event.type];
+      const name = {
+        state_changed: 'state.changed',
+        availability: 'device.availability',
+        alarm: 'alarm.push',
+        scene_executed: 'scene.executed',
+        access_logged: 'access.logged',
+        state_batch: 'state.batch',
+      }[event.type];
       if (!name) return;
-      this.sendEnvelope(conn, `evt_${Date.now()}`, { event: name, at: event.at, data }, 'evt');
+      this.sendEvent(conn, { event: name, at: event.at, data });
     };
-    const offs = ['state_changed', 'availability', 'alarm', 'scene_executed'].map((t) => bus.on(t, forward));
+    const offs = ['state_batch', 'availability', 'alarm', 'scene_executed', 'access_logged']
+      .map((t) => bus.on(t, forward));
     conn.unsubscribe = () => offs.forEach((off) => off());
+  }
+
+  resetPushState(conn) {
+    conn.eventSeq = 0;
+    conn.lastAckSeq = 0;
+    conn.outbox = [];
+    if (conn.retryTimer) clearInterval(conn.retryTimer);
+    conn.retryTimer = setInterval(() => this.retryUnacked(conn), 2000);
+    if (typeof conn.retryTimer.unref === 'function') conn.retryTimer.unref();
+  }
+
+  sendSnapshot(conn) {
+    if (!conn.session) return;
+    const snapshot = this.app.permissions.snapshotForRole(
+      this.app.registry.snapshot(),
+      conn.session.role,
+    );
+    conn.lastSnapshotAt = Date.now();
+    this.sendEvent(conn, { event: 'state.snapshot', at: Date.now(), data: snapshot });
+  }
+
+  /** 每个连接独立的可靠事件序号；未 ACK 的事件保存在 outbox。 */
+  sendEvent(conn, body) {
+    if (!conn.key || conn.socket.destroyed) return;
+    conn.eventSeq += 1;
+    const eventId = `evt_${conn.eventSeq}_${crypto.randomBytes(4).toString('hex')}`;
+    const payload = { ...body, eventId, seq: conn.eventSeq };
+    this.sendEnvelope(conn, eventId, payload, 'evt');
+    conn.outbox.push({
+      id: eventId,
+      seq: conn.eventSeq,
+      body: payload,
+      type: payload.event,
+      sentAt: Date.now(),
+    });
+    if (this.app?.metrics) this.app.metrics.eventsSent = (this.app.metrics.eventsSent ?? 0) + 1;
+
+    const maxOutbox = 300;
+    while (conn.outbox.length > maxOutbox) {
+      let index = conn.outbox.findIndex((item) => item.type !== 'access.logged');
+      if (index < 0) index = 0;
+      conn.outbox.splice(index, 1);
+      if (this.app?.metrics) this.app.metrics.queueDrops = (this.app.metrics.queueDrops ?? 0) + 1;
+    }
+  }
+
+  retryUnacked(conn) {
+    if (!conn.alive || !conn.key || conn.socket.destroyed) return;
+    const now = Date.now();
+    for (const item of conn.outbox) {
+      if (item.seq <= conn.lastAckSeq) continue;
+      if (now - item.sentAt < 2000) continue;
+      item.sentAt = now;
+      this.sendEnvelope(conn, item.id, item.body, 'evt');
+      if (this.app?.metrics) this.app.metrics.retries = (this.app.metrics.retries ?? 0) + 1;
+    }
   }
 
   sendRaw(conn, obj) {

@@ -125,6 +125,7 @@ node scripts/test-all.mjs
 | 普通用户端 | ✅ `MemberHomePage`：设备 / 自动化 / 我的，含权限说明与退出登录 |
 | 自动化详情 | ✅ `AdminAutomationDetailPage`：详情、修改触发方式/动作/启用状态/普通用户 ACL |
 | 成员角色 | ✅ 新建成员可选管理员 / 普通用户 / 访客只读 |
+| 网关推送 | 设备选择、`state.batch` 版本号、累计 ACK、重连快照、resync、TTL 补偿读 |
 | TLS 实链路 | Gateway WSS 和客户端通信逻辑已跨隔离网络联调。目标系统 HAP 待复验 |
 | MQTT TLS | 网关、独立模拟器接入外部 Broker，已验证鉴权和重启恢复。见 [部署与验收](../../wlq/documents/MQTT设备侧加密联调.md) |
 | 本地面板 | 使用 `--panel-port 8780` 启用，见 [集成与本地面板验收](../../wlq/documents/A9集成与本地面板验收.md) |
