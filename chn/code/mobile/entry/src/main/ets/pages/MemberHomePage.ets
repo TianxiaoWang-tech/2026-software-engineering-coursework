@@ -9,6 +9,7 @@ import { gateway } from '../net/GatewayClient';
 import {
   Area,
   AutomationRecord,
+  DeviceIdParams,
   DeviceListResult,
   DeviceRecord,
   SceneRecord,
@@ -149,7 +150,8 @@ struct MemberHomePage {
     } else if (d.category === 'ac') {
       this.openPage('pages/ClimatePage');
     } else if (d.category === 'lock') {
-      this.openPage('pages/AccessPage');
+      const params: DeviceIdParams = { deviceId: d.id };
+      router.pushUrl({ url: 'pages/AccessPage', params: params });
     } else {
       promptAction.showToast({ message: '该设备仅支持查看状态' });
     }

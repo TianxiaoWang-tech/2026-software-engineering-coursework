@@ -47,6 +47,34 @@ test('V1.4 UC-001/002/005: 失败登录受限，局部离线可查，同次采�
   assert.equal(offline.devices.find(device => device.category === 'ac').online, true);
 });
 
+test('V1.4 UC-005: 仿真传感器保持离线，重新上线后发布新采样', async (t) => {
+  const { app, login, call } = await start();
+  t.after(() => app.stop());
+  const token = await login('member');
+  const id = 'sim-sensor-living';
+  const read = async () => {
+    const snapshot = await call('device.list', {}, token);
+    return { online: snapshot.devices.find(device => device.id === id).online, sample: snapshot.environment[id] };
+  };
+
+  app.sim.setClimate(id, { temperature: 22, humidity: 48 });
+  app.sim.setAvailability(id, false);
+  app.sim.setClimate(id, { temperature: 28, humidity: 59 });
+  await delay(5100); // 覆盖一次正常的 5 秒传感器上报。
+  const offline = await read();
+  assert.equal(offline.online, false);
+  assert.equal(offline.sample.current, false);
+  assert.equal(offline.sample.temperature, 22);
+  assert.equal(offline.sample.humidity, 48);
+
+  app.sim.setAvailability(id, true);
+  const recovered = await read();
+  assert.equal(recovered.online, true);
+  assert.equal(recovered.sample.current, true);
+  assert.equal(recovered.sample.temperature, 28);
+  assert.equal(recovered.sample.humidity, 59);
+});
+
 test('V1.4 UC-003: 主动上锁，设备拒绝、无权限和离线不改变锁态', async (t) => {
   const { app, login, call } = await start();
   t.after(() => app.stop());
@@ -55,7 +83,6 @@ test('V1.4 UC-003: 主动上锁，设备拒绝、无权限和离线不改变锁�
   const guest = await login('guest');
   const lockState = () => app.registry.getState(lock).lock_state;
   await call('access.open', { deviceId: lock, confirm: '2468' }, member);
-  await delay(40);
   assert.equal(lockState(), 'unlocked');
   await assert.rejects(call('access.lock', { deviceId: lock }, guest), { code: 'FORBIDDEN' });
   app.registry.markOnline(lock, false);
@@ -68,7 +95,6 @@ test('V1.4 UC-003: 主动上锁，设备拒绝、无权限和离线不改变锁�
   assert.equal(lockState(), 'unlocked');
   app.sim.set = set;
   await call('access.lock', { deviceId: lock }, member);
-  await delay(40);
   assert.equal(lockState(), 'locked');
   assert.equal(app.access.lockTimers.has(lock), false);
 });

@@ -6,6 +6,8 @@
  * 这也是答辩现场最稳妥的兜底方案。
  */
 
+import { setTimeout as delay } from 'node:timers/promises';
+import { AppError, ErrorCode, FailReason } from '../../core/errors.mjs';
 import {
   acCapabilities,
   climateSensorCapabilities,
@@ -26,7 +28,7 @@ export class SimDriver {
     this.logger = logger;
     this.applyLatencyMs = applyLatencyMs;
     this.ctx = null;
-    /** @type {Map<string, {descriptor:any, state:any, timers:any[]}>} */
+    /** @type {Map<string, {descriptor:any, state:any, online:boolean, timers:any[]}>} */
     this.devices = new Map();
     this.heartbeat = null;
   }
@@ -36,7 +38,9 @@ export class SimDriver {
     // 心跳：注册表有 offlineTimeoutMs 的离线判定（FR-1.7），
     // 仿真设备必须周期性上报"我在线"，否则闲置一分钟后会被判离线。
     this.heartbeat = setInterval(() => {
-      for (const [deviceId] of this.devices) this.ctx.emitAvailability(deviceId, true);
+      for (const [deviceId, entry] of this.devices) {
+        if (entry.online) this.ctx.emitAvailability(deviceId, true);
+      }
     }, 20_000);
     if (typeof this.heartbeat.unref === 'function') this.heartbeat.unref();
     this.logger?.info('sim driver started');
@@ -166,12 +170,13 @@ export class SimDriver {
       if (declared.has(kind)) state[kind] = value;
     }
 
-    const entry = { descriptor: device, state, timers: [] };
+    const entry = { descriptor: device, state, online: true, timers: [] };
     this.devices.set(device.id, entry);
 
     // 温湿度传感器缓慢漂移，让界面有"活"的感觉
     if (device.category === 'sensor' && declared.has('temperature')) {
       const timer = setInterval(() => {
+        if (!entry.online) return;
         const patch = {};
         if (declared.has('temperature')) {
           const drift = (Math.random() - 0.5) * 0.2;
@@ -203,25 +208,17 @@ export class SimDriver {
     const entry = this.devices.get(deviceId);
     if (!entry) throw new Error(`sim device not attached: ${deviceId}`);
 
-    if (capability === 'lock') {
-      entry.state.lock = value;
-      entry.state.lock_state = value ? 'unlocked' : 'locked';
-      entry.state.door_state = value ? 'open' : 'closed';
-      this.emitLater(deviceId, { lock_state: entry.state.lock_state, door_state: entry.state.door_state });
-      return;
+    await delay(this.applyLatencyMs);
+    if (!entry.online || this.devices.get(deviceId) !== entry) {
+      throw new AppError('仿真设备离线，未执行指令', { code: ErrorCode.OFFLINE, reason: FailReason.OFFLINE });
     }
 
+    const patch = capability === 'lock'
+      ? { lock_state: value ? 'unlocked' : 'locked', door_state: value ? 'open' : 'closed' }
+      : { [capability]: value };
     entry.state[capability] = value;
-    this.emitLater(deviceId, { [capability]: value });
-  }
-
-  emitLater(deviceId, patch) {
-    const entry = this.devices.get(deviceId);
-    setTimeout(() => {
-      if (!this.devices.has(deviceId)) return;
-      Object.assign(entry.state, patch);
-      this.ctx.emitState(deviceId, patch);
-    }, this.applyLatencyMs);
+    Object.assign(entry.state, patch);
+    this.ctx.emitState(deviceId, patch);
   }
 
   /* ------------------------ 演示/测试辅助接口 ------------------------ */
@@ -230,25 +227,36 @@ export class SimDriver {
   triggerMotion(deviceId, { lux = 30 } = {}) {
     const entry = this.devices.get(deviceId);
     if (!entry) throw new Error(`unknown sim device: ${deviceId}`);
+    if (!entry.online) return;
     entry.state.illuminance = lux;
+    entry.state.motion = true;
     this.ctx.emitState(deviceId, { illuminance: lux, motion: true });
     setTimeout(() => {
-      if (!this.devices.has(deviceId)) return;
+      if (this.devices.get(deviceId) !== entry) return;
       entry.state.motion = false;
-      this.ctx.emitState(deviceId, { motion: false });
+      if (entry.online) this.ctx.emitState(deviceId, { motion: false });
     }, 300);
   }
 
   setClimate(deviceId, { temperature, humidity }) {
+    const entry = this.devices.get(deviceId);
+    if (!entry) throw new Error(`unknown sim device: ${deviceId}`);
     const patch = {};
     if (temperature !== undefined) patch.temperature = temperature;
     if (humidity !== undefined) patch.humidity = humidity;
-    this.ctx.emitState(deviceId, patch);
+    Object.assign(entry.state, patch);
+    if (entry.online) this.ctx.emitState(deviceId, patch);
   }
 
   /** 模拟设备掉线/上线 */
   setAvailability(deviceId, online) {
+    const entry = this.devices.get(deviceId);
+    if (!entry) throw new Error(`unknown sim device: ${deviceId}`);
+    const reconnected = online && !entry.online;
+    entry.online = online;
+    if (!online && Object.hasOwn(entry.state, 'motion')) entry.state.motion = false;
     this.ctx.emitAvailability(deviceId, online);
+    if (reconnected) this.ctx.emitState(deviceId, { ...entry.state });
   }
 
   has(deviceId) {

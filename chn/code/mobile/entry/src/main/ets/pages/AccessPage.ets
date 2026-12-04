@@ -5,7 +5,7 @@
 
 import { gateway } from '../net/GatewayClient';
 import { AccessLog, AccessLogsParams, AccessOpenParams, AccessOpenReply, CapabilityDescriptor, DeviceIdParams, DeviceListResult, DeviceRecord, StateMap } from '../model/Types';
-import { promptAction } from '@kit.ArkUI';
+import { promptAction, router } from '@kit.ArkUI';
 
 @Entry
 @Component
@@ -17,6 +17,7 @@ struct AccessPage {
   @State logs: AccessLog[] = [];
   @State busy: boolean = false;
   @StorageProp('gatewayConnected') connected: boolean = false;
+  private selectedLockId: string = '';
   private refreshing: boolean = false;
   private pollTimer: number = -1;
   private accessEventHandler: (event: string, data: Object) => void =
@@ -25,6 +26,8 @@ struct AccessPage {
     };
 
   aboutToAppear(): void {
+    const params = router.getParams() as DeviceIdParams | undefined;
+    this.selectedLockId = params?.deviceId ?? '';
     gateway.addEventListener(this.accessEventHandler);
     this.refresh();
     // 自动上锁/门磁变化既走网关事件，也保留 2 秒轮询兜底。
@@ -50,8 +53,8 @@ struct AccessPage {
       const data = (await gateway.loadDevices()) as DeviceListResult;
       if (!data) return;
       this.locks = data.devices.filter((d) => d.category === 'lock');
-      const selectedId = this.lock?.id;
-      this.lock = this.locks.find((device: DeviceRecord): boolean => device.id === selectedId) ?? this.locks[0] ?? null;
+      if (this.selectedLockId === '') this.selectedLockId = this.locks[0]?.id ?? '';
+      this.lock = this.locks.find((device: DeviceRecord): boolean => device.id === this.selectedLockId) ?? null;
       this.state = this.lock ? data.states[this.lock.id] ?? {} : {};
       const logParams: AccessLogsParams = { limit: 10 };
       const res = await gateway.request<Record<string, Object>>('access.logs', logParams);
@@ -113,12 +116,13 @@ struct AccessPage {
   build() {
     Column({ space: 14 }) {
       Text('智能门禁').fontSize(22).fontWeight(FontWeight.Bold).width('92%').margin({ top: 16 })
-      if (this.locks.length > 1) {
+      if (this.locks.length > 1 || (this.locks.length === 1 && !this.lock)) {
         Scroll() {
           Row({ space: 8 }) {
             ForEach(this.locks, (device: DeviceRecord) => {
               Button(device.name).enabled(!this.busy && this.lock?.id !== device.id)
                 .onClick(() => {
+                  this.selectedLockId = device.id;
                   this.lock = device;
                   this.state = {};
                   this.pin = '';
@@ -130,7 +134,7 @@ struct AccessPage {
       }
 
       Column({ space: 8 }) {
-        Text(this.lock?.name ?? '未配置门禁').fontSize(14).fontColor('#666')
+        Text(this.lock?.name ?? (this.selectedLockId ? '所选门禁不可用' : '未配置门禁')).fontSize(14).fontColor('#666')
         Text(!this.connected || !this.lock?.online || this.state.door_state === undefined ? '门状态未知'
           : (this.state.door_state === 'closed' ? '门已关闭' : '门未关闭'))
           .fontSize(26).fontWeight(FontWeight.Bold)
