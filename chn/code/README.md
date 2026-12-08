@@ -18,7 +18,7 @@ node scripts/demo.mjs
 # 2. 启动网关（含内置 MQTT Broker 与仿真家庭）
 node gateway/main.mjs --broker --mqtt
 
-# 3. 跑全部测试（46 项）
+# 3. 跑全部测试（78 项）
 node scripts/test-all.mjs
 ```
 
@@ -29,6 +29,30 @@ node scripts/test-all.mjs
 | admin | admin12345 | 全部 |
 | member | member12345 | 控制 / 场景 |
 | guest | guest12345 | 只读 |
+
+### 安全部署
+
+默认 `127.0.0.1` 演示模式不要求额外口令。监听局域网时：
+
+```powershell
+$env:GATEWAY_ADMIN_PASSWORD = '至少12位管理员口令'
+$env:GATEWAY_KEYSTORE_PASSPHRASE = '至少12位且不同的密钥库口令'
+$env:GATEWAY_ACCESS_PIN = '4到8位数字'
+node gateway/main.mjs --host 0.0.0.0 --port 8765 --allow-insecure-lan
+```
+
+生产/可信局域网建议使用 TLS：
+
+```powershell
+node gateway/main.mjs --host 0.0.0.0 --port 8765 `
+  --tls-cert server.crt --tls-key server.key
+```
+
+- 非回环监听必须使用 TLS，或显式加 `--allow-insecure-lan`；
+- 非回环监听强制管理员口令 ≥12 位；
+- 密钥库口令 ≥12 位且不能与管理员口令相同；
+- `/healthz` 返回网关、设备、在线数、客户端和 MQTT 状态；
+- 设置管理员口令后默认演示账号关闭，只创建管理员。
 
 ---
 
@@ -58,7 +82,7 @@ node scripts/test-all.mjs
 │
 ├── simulators/                    # 设备仿真器（MQTT 灯/温湿度/空调）
 ├── scripts/                       # test-all.mjs、demo.mjs
-├── tests/                         # 77 项自动化用例
+├── tests/                         # 78 项自动化用例
 ├── docs/                          # 设计/手册/测试报告/PPT 大纲/视频脚本
 ├── prompts/                       # AI 提示词记录（A/B/C/D 各自独占）
 ├── 01~04 *.md                     # 需求与协作文档
@@ -120,7 +144,7 @@ node scripts/test-all.mjs
 | 项 | 状态 |
 |---|---|
 | 网关全链路（12 设备 / 3 品牌 / 4 中心） | ✅ 可运行 |
-| 自动化测试 | ✅ 77/77 |
+| 自动化测试 | ✅ 78/78 |
 | ArkTS 客户端 | ✅ 已编译成 HAP，并在官方模拟器（API 26）上跑通登录→四中心全链路 |
 | 普通用户端 | ✅ `MemberHomePage`：设备 / 自动化 / 我的，含权限说明与退出登录 |
 | 自动化详情 | ✅ `AdminAutomationDetailPage`：详情、修改触发方式/动作/启用状态/普通用户 ACL |

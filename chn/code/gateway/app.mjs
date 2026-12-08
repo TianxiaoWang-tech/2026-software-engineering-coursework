@@ -102,6 +102,7 @@ export class GatewayApp {
       control: this.control,
       logger: this.logger,
       now,
+      config: this.config.access ?? {},
     });
     this.scenes = new SceneService({ bus: this.bus, control: this.control, logger: this.logger, now });
     this.automations = new AutomationEngine({
@@ -153,11 +154,13 @@ export class GatewayApp {
   }
 
   /** 初始账户：首次启动创建管理员（FR-7.1） */
-  initAccounts({ adminName = 'admin', adminPassword = 'admin12345' } = {}) {
+  initAccounts({ adminName = 'admin', adminPassword = 'admin12345', demoAccounts = true } = {}) {
     if (this.users.list().length === 0) {
       this.users.create({ name: adminName, password: adminPassword, role: 'admin' });
-      this.users.create({ name: 'member', password: 'member12345', role: 'member' });
-      this.users.create({ name: 'guest', password: 'guest12345', role: 'guest' });
+      if (demoAccounts) {
+        this.users.create({ name: 'member', password: 'member12345', role: 'member' });
+        this.users.create({ name: 'guest', password: 'guest12345', role: 'guest' });
+      }
     }
     return this.users.list();
   }
@@ -240,7 +243,7 @@ export class GatewayApp {
     if (saved?.users?.length) {
       this.users.load(saved.users);
     } else {
-      this.initAccounts();
+      this.initAccounts(this.config.accounts ?? {});
     }
     if (saved?.acl) this.permissions.load(saved.acl);
     this.initAdapters();

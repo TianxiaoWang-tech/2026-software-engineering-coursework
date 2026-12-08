@@ -14,6 +14,7 @@
  */
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import { URL } from 'node:url';
 import { EventEmitter } from 'node:events';
@@ -103,6 +104,25 @@ export class GatewayWsServer extends EventEmitter {
       : http.createServer();
     this.server.on('upgrade', handler);
     this.server.on('request', (req, res) => {
+      if (req.method === 'GET' && req.url === '/healthz') {
+        const mqttEnabled = Boolean(this.app.config?.mqtt?.enabled);
+        const mqttOk = !mqttEnabled || this.app.mqtt?.client?.state === 'connected';
+        const healthy = Boolean(this.app.started) && mqttOk;
+        const devices = this.app.registry.listDevices();
+        res.writeHead(healthy ? 200 : 503, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+        });
+        res.end(JSON.stringify({
+          status: healthy ? 'ok' : 'degraded',
+          gatewayId: this.app.config?.gatewayId ?? 'gateway-001',
+          devices: devices.length,
+          online: devices.filter((d) => d.online).length,
+          clients: this.connections.size,
+          mqtt: mqttEnabled ? (mqttOk ? 'connected' : 'disconnected') : 'disabled',
+        }));
+        return;
+      }
       res.writeHead(426, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('此端口仅接受 WebSocket 连接');
     });
@@ -427,8 +447,12 @@ export class GatewayWsServer extends EventEmitter {
 
 /** 解析 tls 配置：证书文件存在才启用 */
 export function loadTlsConfig({ keyPath, certPath }) {
-  if (!keyPath || !certPath) return null;
-  return { key: keyPath, cert: certPath };
+  if (!keyPath && !certPath) return null;
+  if (!keyPath || !certPath) throw new Error('TLS 证书和私钥必须同时配置');
+  return {
+    key: fs.readFileSync(keyPath),
+    cert: fs.readFileSync(certPath),
+  };
 }
 
 export { URL };

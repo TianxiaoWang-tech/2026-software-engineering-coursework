@@ -130,6 +130,7 @@ $gwArgs = @(
   '--port', "$GatewayPort",
   '--lan', "http://127.0.0.1:$SimPort",
   '--lan', "http://127.0.0.1:$DevicePort",
+  '--allow-insecure-lan',
   '--no-sim'
 )
 $gw = Start-Process -FilePath $node -ArgumentList $gwArgs -WorkingDirectory $Root -PassThru -WindowStyle Normal

@@ -236,6 +236,23 @@ test('ws: 登录快照、事件序号、ACK 与主动 resync', async () => {
   }
 });
 
+test('ws: /healthz 返回网关健康状态', async () => {
+  const { app, api } = await makeStack();
+  const ws = new GatewayWsServer({ api, app, logger: silent, port: 0 });
+  const info = await ws.listen();
+  try {
+    const response = await fetch(`http://127.0.0.1:${info.port}/healthz`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, 'ok');
+    assert.equal(body.gatewayId, 'gateway-001');
+    assert.ok(body.devices > 0);
+  } finally {
+    await ws.close();
+    await app.stop();
+  }
+});
+
 test('ws: 报文被篡改时解密失败并被拒绝（FR-7.4）', async () => {
   const { app, api } = await makeStack();
   const ws = new GatewayWsServer({ api, app, logger: silent, port: 0 });
