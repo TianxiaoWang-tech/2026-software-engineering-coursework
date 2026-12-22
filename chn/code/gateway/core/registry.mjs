@@ -33,6 +33,7 @@ export class Registry {
     this.devices = new Map();
     /** @type {Map<string, any>} */
     this.entities = new Map();
+    this.environment = new Map();
   }
 
   /* ---------------------------- 区域 ---------------------------- */
@@ -128,6 +129,7 @@ export class Registry {
   removeDevice(deviceId) {
     this.getDevice(deviceId);
     this.devices.delete(deviceId);
+    this.environment.delete(deviceId);
     for (const [eid, e] of this.entities) {
       if (e.deviceId === deviceId) this.entities.delete(eid);
     }
@@ -182,6 +184,11 @@ export class Registry {
       changes.push({ entityId: entity.id, deviceId, capability, oldValue, newValue: value });
     }
 
+    if (device.category === 'sensor' && typeof stateMap.temperature === 'number' && typeof stateMap.humidity === 'number'
+      && this.findEntity(deviceId, 'temperature') && this.findEntity(deviceId, 'humidity')) {
+      this.environment.set(deviceId, { temperature: stateMap.temperature, humidity: stateMap.humidity, at: this.now(), current: true });
+    }
+
     device.onlineAt = this.now();
     if (!device.online) {
       device.online = true;
@@ -210,6 +217,14 @@ export class Registry {
       });
     }
     return changes;
+  }
+
+  environmentSample(deviceId) {
+    const sample = this.environment.get(deviceId);
+    return sample && {
+      ...sample,
+      current: sample.current && this.getDevice(deviceId).online && this.now() - sample.at <= this.staleMs,
+    };
   }
 
   /** 设备状态版本信息，用于快照、断线重连和缺口检测。 */
@@ -265,6 +280,8 @@ export class Registry {
   markOnline(deviceId, online) {
     const d = this.devices.get(deviceId);
     if (!d) return;
+    const sample = this.environment.get(deviceId);
+    if (!online && sample) sample.current = false;
     // 心跳刷新必须更新 onlineAt，否则重复的"我在线"会被当成无变化而忽略，
     // 15 秒后 sweep() 会把一直有心跳的设备误判离线（实测：灯全变离线）。
     const changed = d.online !== online;

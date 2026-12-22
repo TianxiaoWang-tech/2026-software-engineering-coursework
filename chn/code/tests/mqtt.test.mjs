@@ -5,11 +5,33 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
+import { once } from 'node:events';
 import { MqttBroker } from '../gateway/drivers/mqtt/broker.mjs';
 import { MqttClient } from '../gateway/drivers/mqtt/client.mjs';
 import { topicMatches, encodeLength, PacketParser, buildPublish } from '../gateway/drivers/mqtt/packet.mjs';
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('mqtt: TLS 连接失败时不会发送明文 MQTT CONNECT', async () => {
+  const firstBytes = [];
+  const server = net.createServer((socket) => {
+    socket.once('data', (data) => {
+      firstBytes.push(data[0]);
+      socket.destroy();
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const client = new MqttClient({ port: server.address().port, tls: {}, connectTimeoutMs: 500 });
+  try {
+    await assert.rejects(client.connect());
+    assert.deepEqual(firstBytes, [0x16]); // TLS Handshake record type
+  } finally {
+    client.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
 
 async function withBroker(fn) {
   const broker = new MqttBroker({ port: 0 });

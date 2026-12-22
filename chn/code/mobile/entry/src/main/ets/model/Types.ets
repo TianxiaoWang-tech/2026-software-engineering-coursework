@@ -209,8 +209,16 @@ export interface DeviceListResult {
   devices: DeviceRecord[];
   states: Record<string, StateMap>;
   revisions?: Record<string, DeviceRevision>;
+  environment?: Record<string, EnvironmentReading>;
   gateways?: GatewayRecord[];
   pending?: DeviceRecord[];
+}
+
+export interface EnvironmentReading {
+  temperature: number;
+  humidity: number;
+  at: number;
+  current: boolean;
 }
 
 export interface Envelope {
@@ -283,6 +291,11 @@ export interface AccessLogsParams {
 export interface AccessOpenParams {
   deviceId: string;
   confirm: string;
+}
+
+export interface AccessOpenReply {
+  ok: boolean;
+  message?: string;
 }
 
 export interface SceneRunParams {

@@ -11,6 +11,7 @@
 import { AppError, ErrorCode } from '../../core/errors.mjs';
 
 export const DEFAULT_LIGHTING_CONFIG = {
+  motionEnabled: true,
   motionLuxThreshold: 50,   // lux 低于此值才自动开灯
   nightBrightness: 10,      // 夜间亮度 %
   dayBrightness: 100,
@@ -42,8 +43,14 @@ export class LightingService {
 
   stop() {
     for (const off of this.unsubscribers) off();
+    this.resetMotionTracking();
+  }
+
+  resetMotionTracking() {
     for (const t of this.offTimers.values()) clearTimeout(t);
     this.offTimers.clear();
+    this.lastMotionAt.clear();
+    this.autoOnLights.clear();
   }
 
   /* ----------------------------- 远程控制 ----------------------------- */
@@ -68,9 +75,9 @@ export class LightingService {
   /* --------------------------- 人体感应联动 --------------------------- */
 
   onStateChanged({ deviceId, capability, newValue }) {
-    if (capability !== 'motion') return;
+    if (capability !== 'motion' || !this.config.motionEnabled) return;
     const device = this.registry.devices.get(deviceId);
-    if (!device) return;
+    if (!device?.online) return;
     const areaId = device.areaId ?? '_';
 
     if (newValue === true) {
@@ -82,6 +89,7 @@ export class LightingService {
   }
 
   async onMotionDetected(areaId) {
+    if (!this.config.motionEnabled) return [];
     // 取该区域的光照值判断是否需要开灯（FR-2.4：光照足够则不动作）
     const lux = this.currentLuxOf(areaId);
     const shouldTurnOn = lux === undefined || lux < this.config.motionLuxThreshold;
@@ -101,6 +109,7 @@ export class LightingService {
     const turnedOn = [];
 
     for (const light of lights) {
+      if (!this.config.motionEnabled) return turnedOn;
       if (this.registry.getState(light.id).switch === true) continue; // 已亮的不动
       const r = await this.control.control({
         deviceId: light.id,
@@ -108,7 +117,7 @@ export class LightingService {
         value: true,
         actor: 'motion',
       });
-      if (r.ok) {
+      if (r.ok && this.config.motionEnabled) {
         turnedOn.push(light.id);
         if (brightness < 100 && this.registry.findEntity(light.id, 'brightness')) {
           await this.control.control({ deviceId: light.id, capability: 'brightness', value: brightness, actor: 'motion' });
@@ -135,6 +144,7 @@ export class LightingService {
   }
 
   async autoOff(areaId) {
+    if (!this.config.motionEnabled) return [];
     const last = this.lastMotionAt.get(areaId) ?? 0;
     // 期间又检测到人 → 不关
     if (this.now() - last < this.config.noMotionTimeoutMs) {
@@ -144,6 +154,7 @@ export class LightingService {
     const lights = this.autoOnLights.get(areaId) ?? [];
     const turnedOff = [];
     for (const deviceId of lights) {
+      if (!this.config.motionEnabled) return turnedOff;
       const r = await this.control.control({ deviceId, capability: 'switch', value: false, actor: 'motion' });
       if (r.ok) turnedOff.push(deviceId);
     }

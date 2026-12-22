@@ -35,7 +35,7 @@ export class ControlService {
    * @param {{deviceId: string, capability: string, value: any, actor?: string}} req
    * @returns {Promise<{ok: boolean, elapsedMs?: number, reason?: string, message?: string}>}
    */
-  async control({ deviceId, capability, value, actor = 'system' }) {
+  async control({ deviceId, capability, value, actor = 'system' }, { recovering = false } = {}) {
     const startedAt = this.now();
     try {
       const device = this.registry.getDevice(deviceId);
@@ -54,7 +54,9 @@ export class ControlService {
         });
       }
       if (!device.online) {
-        throw new AppError('设备离线，指令未下发', { code: ErrorCode.OFFLINE, reason: FailReason.OFFLINE });
+        throw new AppError('设备离线，指令未下发', {
+          code: ErrorCode.OFFLINE, reason: FailReason.OFFLINE, details: { notDispatched: true },
+        });
       }
 
       // 归一化/范围校验在注册表内统一做（FR-3.7）
@@ -65,6 +67,7 @@ export class ControlService {
         throw new AppError(`未找到驱动 ${device.driver}`, { code: ErrorCode.INTERNAL });
       }
 
+      this.bus.emit('control_dispatching', { deviceId, capability, recovering });
       await driver.set(deviceId, capability, normalized);
 
       const result = { ok: true, elapsedMs: this.now() - startedAt };
@@ -72,6 +75,7 @@ export class ControlService {
       return result;
     } catch (err) {
       const result = toResult(err, this.now() - startedAt);
+      if (err?.details?.notDispatched === true) result.notDispatched = true;
       this.bus.emit('control_failed', { deviceId, capability, value, actor, ...result });
       this.logger?.warn(`control failed ${deviceId}.${capability}: ${result.message}`);
       return result;
@@ -79,11 +83,12 @@ export class ControlService {
   }
 
   /** 供场景/自动化使用：失败不中断后续动作，但记录结果 */
-  async controlMany(actions, actor = 'scene') {
+  async controlMany(actions, actor = 'scene', onResult) {
     const results = [];
     for (const action of actions) {
       if (action.delayMs) await new Promise((r) => setTimeout(r, action.delayMs));
       const r = await this.control({ ...action, actor });
+      onResult?.(action, r);
       results.push({ action: `${action.deviceId}.${action.capability}`, ...r });
     }
     return results;

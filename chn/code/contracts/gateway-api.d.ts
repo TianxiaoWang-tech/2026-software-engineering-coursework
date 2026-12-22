@@ -58,6 +58,8 @@ export type RequestMethod =
   | 'device.rename'
   | 'state.get'
   | 'climate.profile'
+  | 'lighting.motion.get'
+  | 'lighting.motion.set'
   | 'control.set'
   | 'scene.list'
   | 'scene.run'
@@ -75,7 +77,13 @@ export type RequestMethod =
   | 'gateway.devices'
   | 'gateway.selectDevices'
   | 'access.open'
+  | 'access.lock'
   | 'access.logs'
+  | 'audit.list'
+  | 'audit.export'
+  | 'ops.upgrade.status'
+  | 'ops.upgrade.stage'
+  | 'ops.upgrade.apply'
   | 'ops.selfCheck';
 
 export interface Request<T = unknown> {
@@ -137,6 +145,7 @@ export interface DeviceListResult {
   devices: DeviceRecord[];
   /** 每个设备的最新状态快照，避免首屏 N 次请求 */
   states: Record<DeviceId, StateMap>;
+  environment?: Record<DeviceId, { temperature: number; humidity: number; at: number; current: boolean }>;
 }
 
 export interface ControlParams {
@@ -149,6 +158,13 @@ export interface SceneRunResult { sceneId: string; results: Array<{ action: stri
 
 export interface AccessOpenParams { deviceId: DeviceId; /** 二次确认口令或 PIN */ confirm: string }
 export interface AccessOpenResult extends OperationResult { logId?: string }
+
+/** 毫秒时间戳，包含 from，不包含 to。 */
+export interface AuditRange { from?: number; to?: number; deviceId?: DeviceId; result?: 'success' | 'failure' }
+export interface AuditPageParams extends AuditRange { limit?: number; beforeId?: string }
+export interface AuditPageResult { logs: unknown[]; nextBeforeId?: string }
+export interface AuditExportParams extends AuditRange { kind?: 'audit' | 'access' }
+export interface AuditExportResult { format: 'jsonl'; count: number; content: string }
 
 export interface StateGetParams { entityIds?: EntityId[]; deviceId?: DeviceId }
 export interface StateGetResult { states: Record<EntityId, { value: CapabilityValue; updatedAt: number; stale: boolean }> }
@@ -209,6 +225,17 @@ export interface OpsSelfCheckResult {
   checks: Array<{ name: string; ok: boolean; detail?: string; suggestion?: string }>;
 }
 
+export interface UpgradeStatus {
+  phase: 'idle' | 'downloading' | 'staged' | 'restarting' | 'active' | 'failed' | 'rolled-back';
+  current: number;
+  enabled: boolean;
+  canApply: boolean;
+  active: { release: number } | null;
+  candidate: { release: number } | null;
+  updatedAt?: number;
+  message?: string;
+}
+
 /** 不同方法 → 参数/返回类型的映射，供实现处做类型约束 */
 export interface ApiMap {
   'auth.login': { params: LoginParams; result: LoginResult };
@@ -220,6 +247,8 @@ export interface ApiMap {
   'device.rename': { params: { deviceId: DeviceId; name?: string; areaId?: AreaId }; result: Record<string, never> };
   'state.get': { params: StateGetParams; result: StateGetResult };
   'climate.profile': { params: ClimateProfileParams; result: ClimateProfileResult };
+  'lighting.motion.get': { params: Record<string, never>; result: { enabled: boolean } };
+  'lighting.motion.set': { params: { enabled: boolean }; result: { enabled: boolean } };
   'control.set': { params: ControlParams; result: OperationResult };
   'scene.list': { params: Record<string, never>; result: SceneListResult };
   'scene.run': { params: { sceneId: string }; result: SceneRunResult };
@@ -233,6 +262,12 @@ export interface ApiMap {
   };
   'automation.run': { params: { automationId: string }; result: { results: unknown[] } };
   'access.open': { params: AccessOpenParams; result: AccessOpenResult };
-  'access.logs': { params: { limit?: number }; result: { logs: unknown[] } };
+  'access.lock': { params: { deviceId: DeviceId }; result: OperationResult };
+  'access.logs': { params: AuditPageParams; result: AuditPageResult };
+  'audit.list': { params: AuditPageParams; result: AuditPageResult };
+  'audit.export': { params: AuditExportParams; result: AuditExportResult };
+  'ops.upgrade.status': { params: Record<string, never>; result: UpgradeStatus };
+  'ops.upgrade.stage': { params: Record<string, never>; result: UpgradeStatus };
+  'ops.upgrade.apply': { params: Record<string, never>; result: UpgradeStatus };
   'ops.selfCheck': { params: Record<string, never>; result: OpsSelfCheckResult };
 }

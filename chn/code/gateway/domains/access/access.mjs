@@ -64,7 +64,7 @@ export class AccessService {
     }
 
     // 二次确认（FR-4.1）
-    if (confirm !== this.config.pin) {
+    if (this.config.pin === null || confirm !== this.config.pin) {
       this.record(userId, method, 'failure', '二次确认口令错误', deviceId);
       this.bus.emit('door_denied', { deviceId, userId, reason: 'bad_confirm' });
       throw new AppError('二次确认口令错误', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
@@ -80,6 +80,7 @@ export class AccessService {
     this.bus.emit('door_opened', { deviceId, userId, logId: entry.id });
 
     // 自动上锁（FR-4.5）
+    this.cancelAutoLock(deviceId);
     const timer = setTimeout(() => this.autoLock(deviceId), this.config.autoLockMs);
     if (typeof timer.unref === 'function') timer.unref();
     this.lockTimers.set(deviceId, timer);
@@ -93,6 +94,23 @@ export class AccessService {
     this.logger?.info(`auto lock ${deviceId}: ${r.ok ? 'ok' : r.message}`);
     this.bus.emit('door_locked', { deviceId, automatic: true, ok: r.ok });
     return r;
+  }
+
+  cancelAutoLock(deviceId) {
+    clearTimeout(this.lockTimers.get(deviceId));
+    this.lockTimers.delete(deviceId);
+  }
+
+  async lock({ deviceId, userId }) {
+    if (this.registry.getDevice(deviceId).category !== 'lock') {
+      throw new AppError('该设备不是门禁', { code: ErrorCode.BAD_PARAMS });
+    }
+    const result = await this.control.control({ deviceId, capability: 'lock', value: false, actor: userId });
+    if (result.ok) {
+      this.cancelAutoLock(deviceId);
+      this.bus.emit('door_locked', { deviceId, automatic: false, ok: true });
+    }
+    return result;
   }
 
   /** 自动化开门也写入开锁记录，避免“门开了但记录里没有”。 */

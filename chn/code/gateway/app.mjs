@@ -27,7 +27,9 @@ import { SessionStore } from './security/session.mjs';
 import { PermissionService } from './security/permissions.mjs';
 import { MemberService } from './services/members.mjs';
 import { PersistenceService } from './services/persistence.mjs';
+import { AuditJournal } from './services/audit.mjs';
 import { FileKeyStore } from './security/keystore.mjs';
+import { verifyPassword } from './security/crypto.mjs';
 import { randomId } from './security/crypto.mjs';
 
 export const GATEWAY_VERSION = '1.0.0';
@@ -118,6 +120,7 @@ export class GatewayApp {
       control: this.control,
       logger: this.logger,
       now,
+      persist: () => this.persistNow(),
     });
 
     this.users = new UserStore({ now, logger: this.logger });
@@ -132,6 +135,8 @@ export class GatewayApp {
     });
     /** 审计日志（FR-7.6）：只追加，普通成员不可删除 */
     this.audit = [];
+    this.auditJournal = null;
+    this.auditStorageError = false;
     this.keystore = null;
     this.started = false;
     this.shuttingDown = false;
@@ -143,6 +148,13 @@ export class GatewayApp {
     this.bus.on('gateway_added', () => this.schedulePersist());
     this.bus.on('gateway_removed', () => this.schedulePersist());
     this.bus.on('gateway_updated', () => this.schedulePersist());
+    this.bus.on('access_logged', ({ data }) => this.appendAudit('access', data));
+    this.bus.on('offline_automation_result', ({ data }) => this.recordAudit({
+      userId: `automation:${data.automationId}`,
+      action: 'automation.retry',
+      target: `${data.action.deviceId}.${data.action.capability}`,
+      result: data.result.ok ? 'success' : 'failure',
+    }));
   }
 
   /** 密钥层初始化（HUKS 的参考实现） */
@@ -237,7 +249,11 @@ export class GatewayApp {
     if (this.started) return this;
     this.shuttingDown = false;
 
-    const saved = this.persistence?.load() ?? null;
+    this.initSecurity();
+    const saved = this.persistence?.load(this.keystore) ?? null;
+    if (typeof saved?.lightingMotionEnabled === 'boolean') {
+      this.lighting.config.motionEnabled = saved.lightingMotionEnabled;
+    }
     if (saved) {
       this.removedDevices = new Set(saved.removedDevices ?? []);
     }
@@ -248,7 +264,14 @@ export class GatewayApp {
     this.registry.addArea({ id: 'corridor', name: '走廊', sort: 4 });
     this.registry.addArea({ id: 'entrance', name: '玄关', sort: 5 });
 
-    this.initSecurity();
+    if (this.persistence?.file) {
+      this.auditJournal = new AuditJournal({
+        directory: `${this.persistence.file}.audit`, keystore: this.keystore, now: this.now,
+      });
+      for (const { kind, entry } of this.auditJournal.load()) {
+        (kind === 'audit' ? this.audit : this.access.logs).push(entry);
+      }
+    }
     if (saved?.users?.length) {
       this.users.load(saved.users);
     } else {
@@ -269,8 +292,7 @@ export class GatewayApp {
     const useMqtt = withMqtt ?? this.config.mqtt.enabled;
     if (useMqtt) {
       const mqtt = new MqttDriver({
-        host: this.config.mqtt.host,
-        port: this.config.mqtt.port,
+        ...this.config.mqtt,
         logger: this.logger.child('mqtt'),
       });
       this.devices.registerDriver(mqtt);
@@ -337,6 +359,12 @@ export class GatewayApp {
     if (Array.isArray(saved?.automations)) {
       this.automations.load(saved.automations);
     }
+    for (const item of Array.isArray(saved?.automationMinutes) ? saved.automationMinutes : []) {
+      if (Array.isArray(item) && this.automations.get(item[0]) && typeof item[1] === 'string') {
+        this.automations.firedMinute.set(item[0], item[1]);
+      }
+    }
+    this.automations.offlineQueue.load(saved?.offlineAutomationActions);
     this.automations.start();
 
     // 周期性扫描离线设备（FR-1.7）
@@ -347,7 +375,10 @@ export class GatewayApp {
     if (typeof this.readRepairTimer.unref === 'function') this.readRepairTimer.unref();
 
     this.started = true;
-    this.persistNow();
+    if (!this.persistNow()) {
+      await this.stop();
+      throw new Error('网关状态写入失败');
+    }
     this.logger.info(`gateway started: ${this.registry.listDevices().length} devices`);
     return this;
   }
@@ -378,7 +409,8 @@ export class GatewayApp {
     clearInterval(this.sweepTimer);
     if (this.readRepairTimer) clearInterval(this.readRepairTimer);
     this.readRepairTimer = null;
-    this.automations.stop();
+    await this.automations.stop();
+    this.persistNow();
     this.lighting.stop();
     this.climate.stop();
     this.access.stop();
@@ -406,6 +438,9 @@ export class GatewayApp {
       acl: this.permissions.toJSON(),
       gateways: this.gateways.toJSON(),
       automations: this.automations.toJSON(),
+      automationMinutes: [...this.automations.firedMinute],
+      lightingMotionEnabled: this.lighting.config.motionEnabled,
+      offlineAutomationActions: this.automations.offlineQueue.toJSON(),
       scenes: this.scenes.toJSON(),
       deviceOverrides: this.registry.listDevices().map((d) => ({
         id: d.id,
@@ -422,7 +457,7 @@ export class GatewayApp {
   }
 
   persistNow() {
-    this.persistence?.flush(() => this.persistData());
+    return this.persistence?.flush(() => this.persistData()) ?? true;
   }
 
   markDeviceRemoved(deviceId) {
@@ -436,10 +471,22 @@ export class GatewayApp {
   }
 
   /** 审计留痕（FR-7.6）：只追加 */
-  recordAudit({ userId, action, target = null, result = 'success' }) {
+  recordAudit({ userId, action, target = null, result = 'success', code }) {
     const entry = { id: randomId('aud_'), userId, action, target, result, at: this.now() };
+    if (code) entry.code = code;
     this.audit.push(entry);
+    this.appendAudit('audit', entry);
     this.bus.emit('audit', entry);
     return entry;
+  }
+
+  appendAudit(kind, entry) {
+    if (this.auditStorageError) return;
+    try {
+      this.auditJournal?.append(kind, entry);
+    } catch (err) {
+      this.auditStorageError = true;
+      this.logger.error(`audit storage unavailable: ${err.message}`);
+    }
   }
 }

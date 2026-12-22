@@ -9,6 +9,7 @@ import { gateway } from '../net/GatewayClient';
 import {
   Area,
   AutomationRecord,
+  DeviceIdParams,
   DeviceListResult,
   DeviceRecord,
   SceneRecord,
@@ -41,6 +42,7 @@ struct MemberHomePage {
   @State oldPassword: string = '';
   @State newPassword: string = '';
   @State showPassword: boolean = false;
+  @StorageProp('gatewayConnected') connected: boolean = false;
   @State loadingDevices: boolean = true;
   private loadAttempt: number = 0;
   private memberEventHandler: (event: string, data: Object) => void =
@@ -148,7 +150,8 @@ struct MemberHomePage {
     } else if (d.category === 'ac') {
       this.openPage('pages/ClimatePage');
     } else if (d.category === 'lock') {
-      this.openPage('pages/AccessPage');
+      const params: DeviceIdParams = { deviceId: d.id };
+      router.pushUrl({ url: 'pages/AccessPage', params: params });
     } else {
       promptAction.showToast({ message: '该设备仅支持查看状态' });
     }
@@ -511,6 +514,9 @@ struct MemberHomePage {
 
   build() {
     Column() {
+      if (!this.connected) {
+        Text('网关连接已断开').fontSize(12).fontColor('#B42318').margin({ top: 12 })
+      }
       Column() {
         if (this.activeTab === 'devices') {
           this.devicesContent()

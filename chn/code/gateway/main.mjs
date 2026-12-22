@@ -10,11 +10,15 @@
  *   node gateway/main.mjs --broker --mqtt       # 同时启动内置 MQTT Broker 与 MQTT 驱动
  */
 
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { GatewayApp } from './app.mjs';
 import { ApiService } from './services/api.mjs';
 import { GatewayWsServer, loadTlsConfig } from './services/ws.mjs';
 import { MqttBroker } from './drivers/mqtt/broker.mjs';
+import { loadMqttOptions, mqttEndpoint } from './drivers/mqtt/options.mjs';
 import { createLogger } from './core/log.mjs';
+import { ReleaseService } from './services/upgrade.mjs';
 
 function parseArgs(argv) {
   const args = {
@@ -22,11 +26,13 @@ function parseArgs(argv) {
     host: null,
     gatewayId: null,
     broker: false,
-    brokerPort: 1883,
+    brokerPort: undefined,
     mqtt: false,
+    mqttOptions: {},
     log: 'info',
     lan: [],
-    state: `${process.cwd()}/.runtime/gateway-state.json`,
+    dataDir: '.runtime',
+    state: undefined,
     sim: true,
     allowInsecureLan: false,
     tlsCert: null,
@@ -37,6 +43,12 @@ function parseArgs(argv) {
     switch (a) {
       case '--port':
         args.port = Number(argv[++i]);
+        break;
+      case '--panel-port':
+        args.panelPort = Number(argv[++i]);
+        if (!Number.isInteger(args.panelPort) || args.panelPort < 0 || args.panelPort > 65535) {
+          throw new Error('本地面板端口无效');
+        }
         break;
       case '--host':
         args.host = argv[++i];
@@ -53,9 +65,30 @@ function parseArgs(argv) {
       case '--mqtt':
         args.mqtt = true;
         break;
+      case '--mqtt-tls':
+        args.mqtt = true;
+        args.mqttOptions.secure = true;
+        break;
       case '--log':
         args.log = argv[++i];
         break;
+      case '--data-dir':
+      case '--tls-key':
+      case '--tls-cert':
+      case '--mqtt-host':
+      case '--mqtt-port':
+      case '--mqtt-ca': {
+        const value = argv[++i];
+        if (!value || value.startsWith('--')) throw new Error(`${a} 需要文件或目录路径`);
+        if (a === '--data-dir') args.dataDir = value;
+        if (a === '--tls-key') args.keyPath = value;
+        if (a === '--tls-cert') args.certPath = value;
+        if (a === '--mqtt-host') args.mqttOptions.host = value;
+        if (a === '--mqtt-port') args.mqttOptions.port = value;
+        if (a === '--mqtt-ca') args.mqttOptions.caPath = value;
+        if (a.startsWith('--mqtt-')) args.mqtt = true;
+        break;
+      }
       case '--lan':
         args.lan.push(argv[++i]);
         break;
@@ -93,7 +126,11 @@ function parseArgs(argv) {
         break;
     }
   }
-  if (args.broker) args.mqtt = true;
+  if (args.broker) {
+    if (Object.keys(args.mqttOptions).length) throw new Error('--broker 与外部 Broker 参数不能同时使用');
+    args.mqtt = true;
+  }
+  if (args.state === undefined) args.state = join(args.dataDir, 'gateway-state.json');
   return args;
 }
 
@@ -169,11 +206,21 @@ async function main() {
   const tls = loadTlsConfig({ keyPath: args.tlsKey, certPath: args.tlsCert });
 
   let broker = null;
+  const upgrades = new ReleaseService({
+    directory: process.env.GATEWAY_RELEASE_DIR,
+    publicKey: process.env.GATEWAY_RELEASE_PUBLIC_KEY && readFileSync(process.env.GATEWAY_RELEASE_PUBLIC_KEY),
+    url: process.env.GATEWAY_RELEASE_URL,
+    current: Number(process.env.GATEWAY_RELEASE_NUMBER ?? 0),
+    restart: process.send && (() => setTimeout(() => shutdown('软件升级'), 500)),
+  });
+  let mqtt = args.mqtt && !args.broker
+    ? loadMqttOptions({ ...args.mqttOptions, port: args.mqttOptions.port ?? args.brokerPort })
+    : null;
   if (args.broker) {
-    broker = new MqttBroker({ port: args.brokerPort, logger: logger.child('broker') });
+    broker = new MqttBroker({ port: args.brokerPort ?? 1883, logger: logger.child('broker') });
     const info = await broker.listen();
     logger.info(`built-in MQTT broker on ${info.host}:${info.port}`);
-    args.brokerPort = info.port;
+    mqtt = loadMqttOptions(info, {});
   }
 
   const app = new GatewayApp({
@@ -223,8 +270,13 @@ async function main() {
   console.log('  契约指纹  :', app.keystore?.fingerprint);
   console.log('');
 
+  let stopping = false;
   const shutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
     logger.info(`收到 ${signal}，正在关闭…`);
+    app.recordAudit({ userId: null, action: 'gateway.stop' });
+    await panel?.close();
     await ws.close();
     await app.stop();
     await broker?.close();
@@ -232,6 +284,10 @@ async function main() {
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
+  if (process.send) {
+    process.on('message', message => { if (message?.type === 'gateway.shutdown') shutdown('启动器退出'); });
+    process.send({ type: 'gateway.ready' });
+  }
 }
 
 main().catch((err) => {
