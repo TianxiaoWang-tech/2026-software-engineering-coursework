@@ -7,6 +7,8 @@ import { gateway } from '../net/GatewayClient';
 import { AccessLog, AccessLogsParams, AccessOpenParams, AccessOpenReply, CapabilityDescriptor, DeviceIdParams, DeviceListResult, DeviceRecord, StateMap } from '../model/Types';
 import { promptAction, router } from '@kit.ArkUI';
 
+const ACCENT: string = '#4C7DF0';
+
 @Entry
 @Component
 struct AccessPage {
@@ -114,93 +116,158 @@ struct AccessPage {
   }
 
   build() {
-    Column({ space: 14 }) {
-      Text('智能门禁').fontSize(22).fontWeight(FontWeight.Bold).width('92%').margin({ top: 16 })
-      if (this.locks.length > 1 || (this.locks.length === 1 && !this.lock)) {
-        Scroll() {
-          Row({ space: 8 }) {
-            ForEach(this.locks, (device: DeviceRecord) => {
-              Button(device.name).enabled(!this.busy && this.lock?.id !== device.id)
-                .onClick(() => {
-                  this.selectedLockId = device.id;
-                  this.lock = device;
-                  this.state = {};
-                  this.pin = '';
-                  this.refresh();
-                })
-            }, (device: DeviceRecord): string => device.id)
-          }
-        }.scrollable(ScrollDirection.Horizontal).width('92%')
-      }
-
-      Column({ space: 8 }) {
-        Text(this.lock?.name ?? (this.selectedLockId ? '所选门禁不可用' : '未配置门禁')).fontSize(14).fontColor('#666')
-        Text(!this.connected || !this.lock?.online || this.state.door_state === undefined ? '门状态未知'
-          : (this.state.door_state === 'closed' ? '门已关闭' : '门未关闭'))
-          .fontSize(26).fontWeight(FontWeight.Bold)
-          .fontColor(this.state.door_state === 'open' ? '#E57373' : '#4CAF50')
-        Text(!this.connected || !this.lock?.online || this.state.lock_state === undefined ? '锁状态未知'
-          : (this.state.lock_state === 'unlocked' ? '锁：已开' : '锁：已上锁')).fontSize(12).fontColor('#888')
-      }
-      .width('92%')
-      .padding(18)
-      .backgroundColor(Color.White)
-      .borderRadius(14)
-
-      // 二次确认（FR-4.1）：必须输入 PIN 才能下发
-      if (this.canOpen()) {
-        Column({ space: 10 }) {
-          Text('远程开门需要二次确认').fontSize(12).fontColor('#888')
-          TextInput({ text: this.pin, placeholder: '请输入 4–8 位开门口令' })
-            .type(InputType.Number)
-            .maxLength(8)
-            .onChange((v: string) => (this.pin = v))
-          Button(this.busy ? '下发中…' : '确认开门')
-            .width('100%')
-            .height(44)
-            .enabled(!this.busy && this.pin.length >= 4)
-            .backgroundColor('#E57373')
-            .onClick(() => this.changeLock(true))
-          Button('上锁')
-            .width('100%').height(44).enabled(!this.busy)
-            .onClick(() => this.changeLock(false))
+    Column() {
+      Row() {
+        Column({ space: 2 }) {
+          Text('智能门禁').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text(this.lock?.name ?? (this.selectedLockId ? '所选门禁不可用' : '未配置门禁'))
+            .fontSize(11).fontColor('#7B8494')
         }
-        .width('92%')
-        .padding(16)
-        .backgroundColor(Color.White)
-        .borderRadius(14)
-      } else {
-        Text(!this.connected ? '网关连接已断开' : this.lock && !this.lock.online ? '门禁离线' : '当前账号没有远程门禁控制权限')
-          .fontSize(12).fontColor('#B42318')
-          .width('92%').padding(16).backgroundColor(Color.White).borderRadius(14)
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 10 })
+
+      if (!this.connected) {
+        Text('网关连接已断开，正在尝试恢复')
+          .fontSize(12).fontColor('#B42318').width('100%').textAlign(TextAlign.Center)
+          .padding({ top: 8, bottom: 8 }).backgroundColor('#FEE4E2')
       }
 
-      Text('开锁记录').fontSize(15).fontWeight(FontWeight.Medium).width('92%')
-
-      List({ space: 6 }) {
-        ForEach(this.logs, (l: AccessLog) => {
-          ListItem() {
-            Row() {
-              Column({ space: 2 }) {
-                Text(l.note ?? l.method).fontSize(13)
-                Text(new Date(l.at).toLocaleString()).fontSize(10).fontColor('#999')
-              }.alignItems(HorizontalAlign.Start)
-              Blank()
-              Text(l.result === 'success' ? '成功' : '失败')
-                .fontSize(12)
-                .fontColor(l.result === 'success' ? '#4CAF50' : '#E57373')
+      Scroll() {
+        Column({ space: 12 }) {
+          if (this.locks.length > 1 || (this.locks.length === 1 && !this.lock)) {
+            Scroll() {
+              Row({ space: 8 }) {
+                ForEach(this.locks, (device: DeviceRecord) => {
+                  Text(device.name)
+                    .fontSize(12)
+                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                    .borderRadius(14)
+                    .backgroundColor(this.lock?.id === device.id ? ACCENT : '#EEF3FF')
+                    .fontColor(this.lock?.id === device.id ? '#FFFFFF' : ACCENT)
+                    .onClick(() => {
+                      if (this.busy || this.lock?.id === device.id) return;
+                      this.selectedLockId = device.id;
+                      this.lock = device;
+                      this.state = {};
+                      this.pin = '';
+                      this.refresh();
+                    })
+                }, (device: DeviceRecord): string => device.id)
+              }
             }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .width('100%')
+          }
+
+          Row({ space: 14 }) {
+            Text(this.state.lock_state === 'unlocked' ? '🔓' : '🔒')
+              .fontSize(28)
+              .width(56).height(56).textAlign(TextAlign.Center)
+              .backgroundColor('#EEF3FF').borderRadius(16)
+            Column({ space: 5 }) {
+              Text(!this.connected || !this.lock?.online || this.state.door_state === undefined ? '门状态未知'
+                : (this.state.door_state === 'closed' ? '门已关闭' : '门未关闭'))
+                .fontSize(22).fontWeight(FontWeight.Bold)
+                .fontColor(this.state.door_state === 'open' ? '#D14343' : '#1F2937')
+              Row({ space: 8 }) {
+                Text(!this.connected || !this.lock?.online || this.state.lock_state === undefined ? '锁状态未知'
+                  : (this.state.lock_state === 'unlocked' ? '门锁已打开' : '门锁已上锁'))
+                  .fontSize(11)
+                  .fontColor(this.state.lock_state === 'unlocked' ? '#B45309' : '#1D9A6C')
+                  .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                  .backgroundColor(this.state.lock_state === 'unlocked' ? '#FFF4E5' : '#EAF7F1')
+                  .borderRadius(10)
+                Text(this.connected && this.lock?.online ? '设备在线' : '设备离线')
+                  .fontSize(11).fontColor(this.connected && this.lock?.online ? '#1D9A6C' : '#9AA3B2')
+              }
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(18)
+          .backgroundColor(Color.White)
+          .borderRadius(16)
+
+          // 二次确认（FR-4.1）：必须输入 PIN 才能下发
+          if (this.canOpen()) {
+            Column({ space: 12 }) {
+              Column({ space: 2 }) {
+                Text('远程开门').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+                Text('请输入 4–8 位开门口令进行二次确认').fontSize(11).fontColor('#7B8494')
+              }
+              .alignItems(HorizontalAlign.Start)
+              .width('100%')
+              TextInput({ text: this.pin, placeholder: '请输入 4–8 位开门口令' })
+                .width('100%').height(44)
+                .type(InputType.Number)
+                .maxLength(8)
+                .onChange((v: string) => (this.pin = v))
+              Button(this.busy ? '下发中…' : '确认开门')
+                .width('100%')
+                .height(44)
+                .enabled(!this.busy && this.pin.length >= 4)
+                .backgroundColor('#D14343')
+                .onClick(() => this.changeLock(true))
+              Button('上锁')
+                .width('100%').height(42).enabled(!this.busy)
+                .backgroundColor('#EEF3FF').fontColor(ACCENT)
+                .onClick(() => this.changeLock(false))
+            }
+            .width('100%')
+            .padding(16)
+            .backgroundColor(Color.White)
+            .borderRadius(16)
+          } else {
+            Text(!this.connected ? '网关连接已断开' : this.lock && !this.lock.online ? '门禁离线' : '当前账号没有远程门禁控制权限')
+              .fontSize(12).fontColor('#B42318')
+              .width('100%').padding(16).backgroundColor(Color.White).borderRadius(16)
+          }
+
+          Text('开锁记录').fontSize(14).fontWeight(FontWeight.Bold).fontColor('#1F2937').width('100%')
+            .margin({ top: 4 })
+
+          if (this.logs.length === 0) {
+            Text('暂无开锁记录').fontSize(12).fontColor('#8A94A6')
+              .width('100%').textAlign(TextAlign.Center).padding({ top: 18, bottom: 18 })
+              .backgroundColor(Color.White).borderRadius(14)
+          }
+          ForEach(this.logs, (l: AccessLog) => {
+            Row({ space: 10 }) {
+              Text(l.result === 'success' ? '✓' : '!')
+                .fontSize(12).fontWeight(FontWeight.Bold)
+                .width(28).height(28).textAlign(TextAlign.Center)
+                .fontColor(l.result === 'success' ? '#1D9A6C' : '#B42318')
+                .backgroundColor(l.result === 'success' ? '#EAF7F1' : '#FEE4E2')
+                .borderRadius(9)
+              Column({ space: 2 }) {
+                Text(l.note ?? l.method).fontSize(13).fontColor('#1F2937')
+                Text(new Date(l.at).toLocaleString()).fontSize(10).fontColor('#9AA3B2')
+              }.alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Text(l.result === 'success' ? '成功' : '失败')
+                .fontSize(11)
+                .fontColor(l.result === 'success' ? '#1D9A6C' : '#B42318')
+            }
+            .width('100%')
             .padding(12)
             .backgroundColor(Color.White)
-            .borderRadius(10)
-          }
-        })
+            .borderRadius(12)
+          }, (l: AccessLog) => `${l.id}:${l.result}`)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 24 })
       }
       .layoutWeight(1)
-      .width('92%')
+      .width('100%')
+      .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F5F6F8')
+    .backgroundColor('#F4F6FB')
   }
 }

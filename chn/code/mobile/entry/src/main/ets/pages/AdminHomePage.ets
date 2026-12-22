@@ -90,24 +90,39 @@ struct AdminHomePage {
   deviceCard(d: DeviceRecord) {
     Column({ space: 8 }) {
       Row() {
-        Text(this.iconOf(d.category)).fontSize(28)
+        Text(this.iconOf(d.category))
+          .fontSize(22)
+          .width(42)
+          .height(42)
+          .textAlign(TextAlign.Center)
+          .backgroundColor('#EEF3FF')
+          .borderRadius(13)
         Blank()
-        Text(d.online ? '在线' : '离线')
-          .fontSize(10)
-          .fontColor(d.online ? '#1D9A6C' : '#B0B7C3')
+        Row({ space: 4 }) {
+          Text('●')
+            .fontSize(8)
+            .fontColor(d.online ? '#1D9A6C' : '#C3C9D4')
+          Text(d.online ? '在线' : '离线')
+            .fontSize(10)
+            .fontColor(d.online ? '#1D9A6C' : '#9AA3B2')
+        }
+        .padding({ left: 7, right: 7, top: 4, bottom: 4 })
+        .backgroundColor(d.online ? '#EAF7F1' : '#F1F3F7')
+        .borderRadius(10)
       }
       .width('100%')
 
-      Text(d.name).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
+      Text(d.name)
+        .fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937')
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-      Text(this.areaName(d.areaId)).fontSize(11).fontColor('#8A94A6').width('100%')
-      Text(this.summaryOf(d)).fontSize(12).fontColor('#5A6476').width('100%')
+      Text(`${this.areaName(d.areaId)} · ${this.summaryOf(d)}`)
+        .fontSize(11).fontColor('#6B7485').width('100%')
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .alignItems(HorizontalAlign.Start)
     .padding(14)
     .width('100%')
-    .height(132)
+    .height(138)
     .backgroundColor(CARD)
     .borderRadius(16)
     .onClick(() => this.openDevice(d.id))
@@ -117,38 +132,40 @@ struct AdminHomePage {
   deviceContent() {
     Column() {
       Row() {
-        Column({ space: 2 }) {
+        Column({ space: 3 }) {
           Text('设备管理').fontSize(24).fontWeight(FontWeight.Bold).fontColor('#1F2937')
           Text(`${this.devices.length} 台设备 · ${this.online} 台在线 · ${this.gateways.length} 个网关`)
-            .fontSize(11).fontColor('#8A94A6')
+            .fontSize(11).fontColor('#7B8494')
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
         Button('+ 添加')
           .fontSize(13)
-          .height(34)
+          .height(36)
+          .padding({ left: 14, right: 14 })
           .backgroundColor(ACCENT)
           .onClick(() => router.pushUrl({ url: 'pages/AddGatewayPage' }))
       }
-      .width('92%')
-      .margin({ top: 18, bottom: 12 })
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 18, bottom: 12 })
 
       if (this.gateways.length > 0) {
         Scroll() {
           Row({ space: 8 }) {
             ForEach(this.gateways, (g: GatewayRecord) => {
               Text(`${g.name} · ${g.deviceCount} 台`)
-                .fontSize(11)
-                .fontColor('#5A6476')
+                .fontSize(10)
+                .fontColor('#4C7DF0')
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .backgroundColor('#E8EEFC')
+                .backgroundColor('#EEF3FF')
                 .borderRadius(12)
             }, (g: GatewayRecord) => g.id)
           }
+          .padding({ left: 16, right: 16 })
         }
         .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
-        .width('92%')
+        .width('100%')
         .margin({ bottom: 10 })
       }
 
@@ -165,12 +182,13 @@ struct AdminHomePage {
             GridItem() {
               this.deviceCard(d)
             }
-          }, (d: DeviceRecord) => d.id + ':' + d.name + ':' + (d.online ? '1' : '0'))
+          }, (d: DeviceRecord) => `${d.id}:${d.name}:${d.online ? 1 : 0}:${this.summaryOf(d)}`)
         }
         .columnsTemplate('1fr 1fr')
         .columnsGap(12)
         .rowsGap(12)
-        .width('92%')
+        .width('100%')
+        .padding({ left: 16, right: 16 })
         .layoutWeight(1)
         .scrollBar(BarState.Off)
       }
@@ -182,36 +200,46 @@ struct AdminHomePage {
   @Builder
   bottomNav() {
     Row() {
-      this.navButton('设备', 'devices')
-      this.navButton('自动化', 'automation')
-      this.navButton('成员', 'members')
-      this.navButton('我的', 'profile')
+      this.navButton('▦', '设备', 'devices')
+      this.navButton('⚡', '自动化', 'automation')
+      this.navButton('👥', '成员', 'members')
+      this.navButton('◉', '我的', 'profile')
     }
     .width('100%')
-    .height(58)
+    .height(64)
+    .padding({ left: 6, right: 6 })
     .backgroundColor(CARD)
-    .borderRadius({ topLeft: 18, topRight: 18 })
+    .borderRadius({ topLeft: 20, topRight: 20 })
   }
 
   @Builder
-  navButton(label: string, key: string) {
-    Text(label)
-      .fontSize(13)
-      .fontColor(this.activeTab === key ? ACCENT : '#8A94A6')
-      .fontWeight(this.activeTab === key ? FontWeight.Medium : FontWeight.Normal)
-      .layoutWeight(1)
-      .height('100%')
-      .textAlign(TextAlign.Center)
-      .onClick(() => {
-        this.activeTab = key;
-        if (key === 'devices') this.refresh();
-      })
+  navButton(icon: string, label: string, key: string) {
+    Column({ space: 2 }) {
+      Text(icon)
+        .fontSize(16)
+        .fontColor(this.activeTab === key ? ACCENT : '#9AA3B2')
+      Text(label)
+        .fontSize(11)
+        .fontColor(this.activeTab === key ? ACCENT : '#8A94A6')
+        .fontWeight(this.activeTab === key ? FontWeight.Medium : FontWeight.Normal)
+    }
+    .justifyContent(FlexAlign.Center)
+    .layoutWeight(1)
+    .height('100%')
+    .onClick(() => {
+      this.activeTab = key;
+      if (key === 'devices') this.refresh();
+    })
   }
 
   build() {
     Column() {
       if (!this.connected) {
-        Text('网关连接已断开').fontSize(12).fontColor('#B42318').margin({ top: 12 })
+        Text('网关连接已断开，正在尝试恢复')
+          .fontSize(12).fontColor('#B42318')
+          .width('100%').textAlign(TextAlign.Center)
+          .padding({ top: 8, bottom: 8 })
+          .backgroundColor('#FEE4E2')
       }
       Column() {
         if (this.activeTab === 'devices') {

@@ -133,171 +133,268 @@ struct ClimatePage {
   modeChip(mode: string, enabled: boolean) {
     Text(MODE_LABEL.get(mode) ?? mode)
       .fontSize(12)
-      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      .fontWeight(this.states[this.selected]?.hvac_mode === mode ? FontWeight.Medium : FontWeight.Normal)
+      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
       .borderRadius(14)
-      .backgroundColor(enabled && this.states[this.selected]?.hvac_mode === mode ? '#4FC3F7' : '#ECEFF1')
-      .fontColor(enabled ? '#263238' : '#B0BEC5')
+      .backgroundColor(enabled && this.states[this.selected]?.hvac_mode === mode ? '#4C7DF0' : '#EEF3FF')
+      .fontColor(enabled ? (this.states[this.selected]?.hvac_mode === mode ? '#FFFFFF' : '#4C7DF0') : '#B7BECA')
+      .margin({ right: 8, bottom: 8 })
       .onClick(() => {
         if (enabled) this.apply('hvac_mode', mode);
       })
   }
 
+  @Builder
+  optionChip(label: string, active: boolean, onTap: () => void) {
+    Text(label)
+      .fontSize(12)
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .borderRadius(14)
+      .backgroundColor(active ? '#4C7DF0' : '#EEF3FF')
+      .fontColor(active ? '#FFFFFF' : '#4C7DF0')
+      .margin({ right: 8, bottom: 8 })
+      .onClick(onTap)
+  }
+
   build() {
-    Column({ space: 12 }) {
-      Text('温湿度 / 空调').fontSize(22).fontWeight(FontWeight.Bold).width('92%').margin({ top: 16 })
+    Column() {
+      Row() {
+        Column({ space: 2 }) {
+          Text('温湿度 / 空调').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text(`${this.acs().length} 台空调 · ${this.sensors().length} 个温湿度传感器`)
+            .fontSize(11).fontColor('#7B8494')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 10 })
+
       if (!this.connected || this.loadingFailed) {
-        Text(!this.connected ? '网关连接已断开' : '设备状态读取失败')
-          .fontSize(12).fontColor('#B42318').width('92%')
+        Text(!this.connected ? '网关连接已断开，正在尝试恢复' : '设备状态读取失败')
+          .fontSize(12).fontColor('#B42318')
+          .width('100%').textAlign(TextAlign.Center)
+          .padding({ top: 8, bottom: 8 })
+          .backgroundColor('#FEE4E2')
       }
 
-      // 温湿度卡片（FR-3.1）
-      Row({ space: 10 }) {
-        ForEach(this.sensors(), (s: DeviceRecord) => {
-          Column({ space: 2 }) {
-            Text(s.name).fontSize(11).fontColor('#888')
-            if (this.environment[s.id]) {
-              Text(`${this.environment[s.id].temperature}℃ / ${this.environment[s.id].humidity}%`)
-                .fontSize(15).fontWeight(FontWeight.Medium)
-              Text(this.connected && !this.loadingFailed && this.environment[s.id].current
-                ? '当前读数'
-                : '历史读数 · ' + new Date(this.environment[s.id].at).toLocaleTimeString())
-                .fontSize(11).fontColor('#666')
-            } else {
-              Text('数据不可用').fontSize(12).fontColor('#666')
-            }
-          }
-          .padding(10).layoutWeight(1).backgroundColor(Color.White).borderRadius(10)
-        }, (s: DeviceRecord): string => s.id + (s.online ? ':online' : ':offline'))
-      }.width('92%')
-
-      // 空调选择（多品牌并列，FR-3.4）
       Scroll() {
-        Row({ space: 8 }) {
-          ForEach(this.acs(), (ac: DeviceRecord) => {
-            Text(`${BRAND_LABEL.get(ac.brand ?? '') ?? ac.brand} · ${ac.name}`)
-              .fontSize(12)
-              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-              .borderRadius(16)
-              .backgroundColor(this.selected === ac.id ? '#263238' : '#ECEFF1')
-              .fontColor(this.selected === ac.id ? Color.White : '#455A64')
-              .onClick(() => (this.selected = ac.id))
-          })
-        }
-      }.scrollable(ScrollDirection.Horizontal).width('92%')
-
-      if (this.selected !== '' && !this.hasAnyControl()) {
-        Text('权限不足：管理员未授予该空调的控制权限')
-          .fontSize(12).fontColor('#B42318').width('92%')
-          .padding(12).backgroundColor('#FEE4E2').borderRadius(10)
-      }
-
-      if (this.selected !== '') {
-        if (this.pending || !this.connected || !this.selectedDevice()?.online) {
-          Text(this.pending ? '执行中…' : '空调当前不可用').fontSize(12).width('92%')
-        }
-        Column({ space: 14 }) {
-          Row() {
-            Text(this.devices.find((d) => d.id === this.selected)?.name ?? '')
-              .fontSize(15).fontWeight(FontWeight.Medium)
-            Blank()
-            if (this.allowed('switch')) {
-              Toggle({ type: ToggleType.Switch, isOn: this.states[this.selected]?.switch === true })
-                .enabled(this.connected && this.selectedDevice()?.online === true && !this.pending)
-                .onChange((on: boolean) => this.apply('switch', on))
-            } else {
-              Text('权限不足：开关未开放').fontSize(11).fontColor('#B42318')
-            }
-          }.width('100%')
-
-          if (this.allowed('hvac_mode')) {
-            // 模式：按品牌能力子集置灰
-            Row({ space: 8 }) {
-              ForEach(this.profiles[this.selected]?.modes ?? [], (m: string) => {
-                this.modeChip(m, true)
-              })
-              ForEach(this.profiles[this.selected]?.modes ? [] : ['cool'], (m: string) => {
-                this.modeChip(m, false)
-              })
-            }.width('100%')
-          } else {
-            Text('权限不足：模式控制未开放').fontSize(11).fontColor('#B42318')
-          }
-
-          if (this.allowed('target_temp')) {
-            // 温度步进
-            Row({ space: 12 }) {
-              Button('−').width(44).height(36).onClick(() => {
-                const cur = (this.states[this.selected]?.target_temp as number) ?? 26;
-                const minTemp = this.profiles[this.selected]?.minTemp ?? 16;
-                this.apply('target_temp', Math.max(minTemp, cur - 1));
-              })
-              Text(`${this.states[this.selected]?.target_temp ?? '--'}℃`).fontSize(26).fontWeight(FontWeight.Bold)
-              Button('+').width(44).height(36).onClick(() => {
-                const cur = (this.states[this.selected]?.target_temp as number) ?? 26;
-                const maxTemp = this.profiles[this.selected]?.maxTemp ?? 30;
-                this.apply('target_temp', Math.min(maxTemp, cur + 1));
-              })
-              Blank()
-              Text(`范围 ${this.profiles[this.selected]?.minTemp ?? 16}–${this.profiles[this.selected]?.maxTemp ?? 30}℃`)
-                .fontSize(11).fontColor('#999')
-            }.width('100%')
-          } else {
-            Text('权限不足：温度控制未开放').fontSize(11).fontColor('#B42318')
-          }
-
-          // 风速
-          if (this.allowed('fan_speed')) {
-            Row({ space: 8 }) {
-              Text('风速').fontSize(12).fontColor('#666')
-              ForEach(this.profiles[this.selected]?.fanSpeeds ?? [], (f: string) => {
-                Text(FAN_LABEL.get(f) ?? f)
-                  .fontSize(12)
-                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                  .borderRadius(12)
-                  .backgroundColor(this.states[this.selected]?.fan_speed === f ? '#4FC3F7' : '#ECEFF1')
-                  .onClick(() => this.apply('fan_speed', f))
-              })
-              if (this.profiles[this.selected]?.swing === true && this.allowed('swing')) {
-                Text('摆风')
-                  .fontSize(12)
-                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                  .borderRadius(12)
-                  .backgroundColor(this.states[this.selected]?.swing === true ? '#4FC3F7' : '#ECEFF1')
-                  .onClick(() => this.apply('swing', !(this.states[this.selected]?.swing === true)))
+        Column({ space: 12 }) {
+          // 温湿度卡片（FR-3.1）
+          if (this.sensors().length > 0) {
+            Scroll() {
+              Row({ space: 10 }) {
+                ForEach(this.sensors(), (s: DeviceRecord) => {
+                  Column({ space: 4 }) {
+                    Text(s.name).fontSize(11).fontColor('#7B8494')
+                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    if (this.environment[s.id]) {
+                      Row({ space: 4 }) {
+                        Text(`${this.environment[s.id].temperature}℃`)
+                          .fontSize(20).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+                        Text(`/ ${this.environment[s.id].humidity}%`)
+                          .fontSize(14).fontColor('#4C7DF0')
+                      }
+                      Text(this.connected && !this.loadingFailed && this.environment[s.id].current
+                        ? '当前读数'
+                        : '历史 · ' + new Date(this.environment[s.id].at).toLocaleTimeString())
+                        .fontSize(10).fontColor('#9AA3B2')
+                    } else {
+                      Text('数据不可用').fontSize(12).fontColor('#9AA3B2')
+                    }
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .padding(14)
+                  .width(180)
+                  .backgroundColor(Color.White)
+                  .borderRadius(14)
+                }, (s: DeviceRecord): string => s.id + (s.online ? ':online' : ':offline') + (this.environment[s.id]?.at ?? ''))
               }
-            }.width('100%')
+            }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .width('100%')
           }
 
-          Row({ space: 8 }) {
-            if (this.allowed('eco_mode')) {
-              Text('节能模式')
-                .fontSize(12)
-                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                .borderRadius(12)
-                .backgroundColor(this.states[this.selected]?.eco_mode === true ? '#4FC3F7' : '#ECEFF1')
-                .onClick(() => this.toggleCapability('eco_mode'))
+          // 空调选择（多品牌并列，FR-3.4）
+          if (this.acs().length > 0) {
+            Scroll() {
+              Row({ space: 8 }) {
+                ForEach(this.acs(), (ac: DeviceRecord) => {
+                  Row({ space: 6 }) {
+                    Text('●')
+                      .fontSize(7)
+                      .fontColor(this.selected === ac.id ? '#FFFFFF' : (ac.online ? '#1D9A6C' : '#C3C9D4'))
+                    Text(`${BRAND_LABEL.get(ac.brand ?? '') ?? ac.brand} · ${ac.name}`)
+                      .fontSize(12)
+                      .fontColor(this.selected === ac.id ? '#FFFFFF' : '#4C7DF0')
+                  }
+                  .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+                  .borderRadius(14)
+                  .backgroundColor(this.selected === ac.id ? '#4C7DF0' : '#EEF3FF')
+                  .onClick(() => (this.selected = ac.id))
+                })
+              }
             }
-            if (this.allowed('sleep_mode')) {
-              Text('睡眠模式')
-                .fontSize(12)
-                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                .borderRadius(12)
-                .backgroundColor(this.states[this.selected]?.sleep_mode === true ? '#4FC3F7' : '#ECEFF1')
-                .onClick(() => this.toggleCapability('sleep_mode'))
-            }
-          }.width('100%')
-        }
-        .enabled(this.connected && this.selectedDevice()?.online === true && !this.pending)
-        .padding(16)
-        .width('92%')
-        .backgroundColor(Color.White)
-        .borderRadius(14)
-      }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .width('100%')
+          } else {
+            Text('管理员尚未开放空调设备').fontSize(13).fontColor('#8A94A6')
+              .width('100%').textAlign(TextAlign.Center).margin({ top: 30 })
+          }
 
-      Blank()
+          if (this.selected !== '' && !this.hasAnyControl()) {
+            Text('权限不足：管理员未授予该空调的控制权限')
+              .fontSize(12).fontColor('#B42318').width('100%')
+              .padding(12).backgroundColor('#FEE4E2').borderRadius(12)
+          }
+
+          if (this.selected !== '') {
+            if (this.pending || !this.connected || !this.selectedDevice()?.online) {
+              Text(this.pending ? '正在等待设备确认…' : '空调当前不可用')
+                .fontSize(12).fontColor('#B45309')
+                .width('100%').padding(10).backgroundColor('#FFF4E5').borderRadius(10)
+            }
+            Column({ space: 12 }) {
+              Row() {
+                Column({ space: 4 }) {
+                  Text(this.devices.find((d) => d.id === this.selected)?.name ?? '')
+                    .fontSize(16).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+                  Row({ space: 6 }) {
+                    Text(this.selectedDevice()?.online ? '在线' : '离线')
+                      .fontSize(10)
+                      .fontColor(this.selectedDevice()?.online ? '#1D9A6C' : '#9AA3B2')
+                    if (this.states[this.selected]?.temperature !== undefined) {
+                      Text(`当前室温 ${this.states[this.selected]?.temperature}℃`)
+                        .fontSize(10).fontColor('#7B8494')
+                    }
+                  }
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                if (this.allowed('switch')) {
+                  Toggle({ type: ToggleType.Switch, isOn: this.states[this.selected]?.switch === true })
+                    .enabled(this.connected && this.selectedDevice()?.online === true && !this.pending)
+                    .onChange((on: boolean) => this.apply('switch', on))
+                } else {
+                  Text('开关未开放').fontSize(10).fontColor('#B42318')
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .backgroundColor('#FEE4E2').borderRadius(8)
+                }
+              }
+              .width('100%')
+
+              if (this.allowed('hvac_mode')) {
+                Column({ space: 2 }) {
+                  Text('模式').fontSize(12).fontColor('#7B8494').width('100%')
+                  Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+                    ForEach(this.profiles[this.selected]?.modes ?? [], (m: string) => {
+                      this.modeChip(m, true)
+                    })
+                    ForEach(this.profiles[this.selected]?.modes ? [] : ['cool'], (m: string) => {
+                      this.modeChip(m, false)
+                    })
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+              } else {
+                Text('权限不足：模式控制未开放').fontSize(11).fontColor('#B42318')
+              }
+
+              if (this.allowed('target_temp')) {
+                Column({ space: 8 }) {
+                  Row() {
+                    Text('目标温度').fontSize(12).fontColor('#7B8494').layoutWeight(1)
+                    Text(`范围 ${this.profiles[this.selected]?.minTemp ?? 16}–${this.profiles[this.selected]?.maxTemp ?? 30}℃`)
+                      .fontSize(10).fontColor('#9AA3B2')
+                  }
+                  .width('100%')
+                  Row({ space: 14 }) {
+                    Button('−')
+                      .width(42).height(42).fontSize(20)
+                      .backgroundColor('#EEF3FF').fontColor('#4C7DF0')
+                      .onClick(() => {
+                        const cur = (this.states[this.selected]?.target_temp as number) ?? 26;
+                        const minTemp = this.profiles[this.selected]?.minTemp ?? 16;
+                        this.apply('target_temp', Math.max(minTemp, cur - 1));
+                      })
+                    Text(`${this.states[this.selected]?.target_temp ?? '--'}℃`)
+                      .fontSize(32).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+                    Button('+')
+                      .width(42).height(42).fontSize(20)
+                      .backgroundColor('#EEF3FF').fontColor('#4C7DF0')
+                      .onClick(() => {
+                        const cur = (this.states[this.selected]?.target_temp as number) ?? 26;
+                        const maxTemp = this.profiles[this.selected]?.maxTemp ?? 30;
+                        this.apply('target_temp', Math.min(maxTemp, cur + 1));
+                      })
+                    Blank()
+                    Text(this.states[this.selected]?.switch ? '运行中' : '已关机')
+                      .fontSize(11)
+                      .fontColor(this.states[this.selected]?.switch ? '#1D9A6C' : '#9AA3B2')
+                      .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+                      .backgroundColor(this.states[this.selected]?.switch ? '#EAF7F1' : '#F1F3F7')
+                      .borderRadius(10)
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+              } else {
+                Text('权限不足：温度控制未开放').fontSize(11).fontColor('#B42318')
+              }
+
+              // 风速 + 摆风
+              if (this.allowed('fan_speed')) {
+                Column({ space: 2 }) {
+                  Text('风速 / 摆风').fontSize(12).fontColor('#7B8494').width('100%')
+                  Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+                    ForEach(this.profiles[this.selected]?.fanSpeeds ?? [], (f: string) => {
+                      this.optionChip(FAN_LABEL.get(f) ?? f,
+                        this.states[this.selected]?.fan_speed === f,
+                        () => { this.apply('fan_speed', f); })
+                    })
+                    if (this.profiles[this.selected]?.swing === true && this.allowed('swing')) {
+                      this.optionChip('摆风', this.states[this.selected]?.swing === true,
+                        () => { this.apply('swing', !(this.states[this.selected]?.swing === true)); })
+                    }
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+              }
+
+              if (this.allowed('eco_mode') || this.allowed('sleep_mode')) {
+                Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+                  if (this.allowed('eco_mode')) {
+                    this.optionChip('节能模式', this.states[this.selected]?.eco_mode === true,
+                      () => { this.toggleCapability('eco_mode'); })
+                  }
+                  if (this.allowed('sleep_mode')) {
+                    this.optionChip('睡眠模式', this.states[this.selected]?.sleep_mode === true,
+                      () => { this.toggleCapability('sleep_mode'); })
+                  }
+                }
+                .width('100%')
+              }
+            }
+            .enabled(this.connected && this.selectedDevice()?.online === true && !this.pending)
+            .padding(16)
+            .width('100%')
+            .backgroundColor(Color.White)
+            .borderRadius(16)
+          }
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F5F6F8')
+    .backgroundColor('#F4F6FB')
   }
 }

@@ -89,16 +89,17 @@ struct AdminGatewayDevicesPage {
   build() {
     Column() {
       Row({ space: 10 }) {
-        Button('返回').fontSize(12).height(32).backgroundColor('#E8EEFC').fontColor(ACCENT)
+        Button('←').fontSize(16).width(38).height(38).padding(0)
+          .backgroundColor('#EEF3FF').fontColor(ACCENT)
           .onClick(() => router.back())
-        Column({ space: 2 }) {
-          Text('设备选择').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#1F2937')
-          Text(this.gatewayName).fontSize(11).fontColor('#8A94A6')
+        Column({ space: 1 }) {
+          Text('设备选择').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text(this.gatewayName).fontSize(10).fontColor('#7B8494')
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
       }
-      .width('92%').margin({ top: 18, bottom: 10 })
+      .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 10 })
 
       if (this.loading) {
         Text('正在读取设备清单…').fontSize(13).fontColor('#8A94A6').margin({ top: 40 })
@@ -106,15 +107,19 @@ struct AdminGatewayDevicesPage {
         Scroll() {
           Column({ space: 10 }) {
             Text('只接入选中的设备；取消选择后，该设备会从中心网关移除。')
-              .fontSize(11).fontColor('#8A94A6').width('100%')
+              .fontSize(11).fontColor('#7B8494').width('100%')
             ForEach(this.devices, (device: GatewayDeviceOption) => {
               Row({ space: 10 }) {
-                Column({ space: 3 }) {
-                  Text(device.name).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
+                Column({ space: 4 }) {
+                  Text(device.name).fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937')
                   Text(`${this.categoryLabel(device.category)} · ${device.id}`)
-                    .fontSize(10).fontColor('#8A94A6')
+                    .fontSize(10).fontColor('#9AA3B2')
                   Text(device.imported ? '已接入中心网关' : '未接入')
-                    .fontSize(10).fontColor(device.imported ? '#1D9A6C' : '#B0B7C3')
+                    .fontSize(10)
+                    .fontColor(device.imported ? '#1D9A6C' : '#9AA3B2')
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .backgroundColor(device.imported ? '#EAF7F1' : '#F1F3F7')
+                    .borderRadius(7)
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
@@ -124,13 +129,14 @@ struct AdminGatewayDevicesPage {
               .width('100%')
               .padding(14)
               .backgroundColor(CARD)
-              .borderRadius(14)
-            }, (device: GatewayDeviceOption) => device.id + ':' + (this.selected[device.id] === true ? '1' : '0'))
+              .borderRadius(16)
+            }, (device: GatewayDeviceOption) => device.id + ':' + (this.selected[device.id] === true ? '1' : '0') + ':' + device.imported)
           }
-          .width('92%')
-          .padding({ bottom: 24 })
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 24 })
         }
         .layoutWeight(1)
+        .width('100%')
         .scrollBar(BarState.Off)
       }
 

@@ -197,17 +197,34 @@ export struct AdminAutomationTab {
     else promptAction.showToast({ message: '权限保存失败' });
   }
 
+  private deviceName(id: string): string {
+    const d: DeviceRecord | undefined = this.devices.find((item: DeviceRecord): boolean => item.id === id);
+    return d ? d.name : id;
+  }
+
+  private capabilityLabel(deviceId: string, kind: string): string {
+    const d: DeviceRecord | undefined = this.devices.find((item: DeviceRecord): boolean => item.id === deviceId);
+    const cap: CapabilityDescriptor | undefined = d
+      ? d.capabilities.find((c: CapabilityDescriptor): boolean => c.kind === kind)
+      : undefined;
+    return cap ? (cap.label ?? cap.kind) : kind;
+  }
+
   private actionText(a: DraftAction): string {
-    return `${a.deviceId} · ${a.capability} = ${a.value}`;
+    return `${this.deviceName(a.deviceId)} · ${this.capabilityLabel(a.deviceId, a.capability)} = ${a.value}`;
   }
 
   @Builder
   automationCard(a: AutomationRecord) {
-    Column({ space: 6 }) {
-      Row() {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        Text('⚡')
+          .fontSize(16).width(38).height(38).textAlign(TextAlign.Center)
+          .backgroundColor('#EEF3FF').borderRadius(12)
         Column({ space: 2 }) {
-          Text(a.name).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
-          Text(this.triggerText(a)).fontSize(11).fontColor('#8A94A6')
+          Text(a.name).fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text(`${this.triggerText(a)} · ${(a.actions ?? []).length} 个动作`)
+            .fontSize(11).fontColor('#7B8494')
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -215,33 +232,42 @@ export struct AdminAutomationTab {
           .onChange((on: boolean) => this.toggle(a, on))
       }
       .width('100%')
-      Row() {
-        Text('普通用户可见').fontSize(11).fontColor('#5A6476').layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.aclVisible(a) })
-          .onChange((on: boolean) => this.setAcl(a, on, this.aclRunnable(a)))
+      Column({ space: 6 }) {
+        Row() {
+          Text('普通用户可见').fontSize(12).fontColor('#5A6476').layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.aclVisible(a) })
+            .onChange((on: boolean) => this.setAcl(a, on, this.aclRunnable(a)))
+        }
+        .width('100%')
+        Row() {
+          Text('普通用户可运行').fontSize(12).fontColor('#5A6476').layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.aclRunnable(a) })
+            .onChange((on: boolean) => this.setAcl(a, this.aclVisible(a), on))
+        }
+        .width('100%')
       }
-      .width('100%')
-      Row() {
-        Text('普通用户可运行').fontSize(11).fontColor('#5A6476').layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.aclRunnable(a) })
-          .onChange((on: boolean) => this.setAcl(a, this.aclVisible(a), on))
-      }
-      .width('100%')
-      Row({ space: 8 }) {
-        Text(`${(a.actions ?? []).length} 个动作`).fontSize(11).fontColor('#8A94A6').layoutWeight(1)
-        Button('详情 / 编辑').fontSize(11).height(28).backgroundColor('#E8EEFC').fontColor(ACCENT)
+      .width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .backgroundColor('#F7F9FD').borderRadius(12)
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+        Button('详情 / 编辑').fontSize(11).height(30).padding({ left: 10, right: 10 })
+          .backgroundColor('#EEF3FF').fontColor(ACCENT)
+          .margin({ right: 8, bottom: 6 })
           .onClick(() => this.openDetail(a))
-        Button('立即执行').fontSize(11).height(28).backgroundColor('#E8EEFC').fontColor(ACCENT)
+        Button('立即执行').fontSize(11).height(30).padding({ left: 10, right: 10 })
+          .backgroundColor('#EEF3FF').fontColor(ACCENT)
+          .margin({ right: 8, bottom: 6 })
           .onClick(() => this.runNow(a))
-        Button('删除').fontSize(11).height(28).backgroundColor('#FEE4E2').fontColor('#B42318')
+        Button('删除').fontSize(11).height(30).padding({ left: 10, right: 10 })
+          .backgroundColor('#FEE4E2').fontColor('#B42318')
+          .margin({ right: 8, bottom: 6 })
           .onClick(() => this.remove(a))
       }
       .width('100%')
     }
     .width('100%')
-    .padding(14)
+    .padding(16)
     .backgroundColor(CARD)
-    .borderRadius(14)
+    .borderRadius(16)
   }
 
   private triggerText(a: AutomationRecord): string {
@@ -256,9 +282,9 @@ export struct AdminAutomationTab {
     Text(d.name)
       .fontSize(12)
       .fontColor(this.selectedDeviceId === d.id ? '#FFFFFF' : ACCENT)
-      .backgroundColor(this.selectedDeviceId === d.id ? ACCENT : '#E8EEFC')
-      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-      .borderRadius(10)
+      .backgroundColor(this.selectedDeviceId === d.id ? ACCENT : '#EEF3FF')
+      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .borderRadius(12)
       .onClick(() => this.chooseDevice(d.id))
   }
 
@@ -267,18 +293,18 @@ export struct AdminAutomationTab {
     Text(cap.label ?? cap.kind)
       .fontSize(12)
       .fontColor(this.selectedCapability === cap.kind ? '#FFFFFF' : ACCENT)
-      .backgroundColor(this.selectedCapability === cap.kind ? ACCENT : '#E8EEFC')
-      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-      .borderRadius(10)
+      .backgroundColor(this.selectedCapability === cap.kind ? ACCENT : '#EEF3FF')
+      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .borderRadius(12)
       .onClick(() => (this.selectedCapability = cap.kind))
   }
 
   @Builder
   formPanel() {
     Column({ space: 10 }) {
-      Text('新建自动化').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937').width('100%')
+      Text('新建自动化').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937').width('100%')
       TextInput({ text: this.draftName, placeholder: '名称，例如：晚安模式' })
-        .width('100%')
+        .width('100%').height(42)
         .onChange((v: string) => (this.draftName = v))
       Row({ space: 8 }) {
         Button('定时执行').fontSize(12).height(32)
@@ -295,7 +321,7 @@ export struct AdminAutomationTab {
         Row({ space: 8 }) {
           Text('每天').fontSize(13).fontColor('#5A6476')
           TextInput({ text: this.draftTime, placeholder: 'HH:mm' })
-            .layoutWeight(1)
+            .layoutWeight(1).height(42)
             .onChange((v: string) => (this.draftTime = v))
           Text('执行').fontSize(13).fontColor('#5A6476')
         }
@@ -328,20 +354,23 @@ export struct AdminAutomationTab {
 
       Row({ space: 8 }) {
         TextInput({ text: this.draftValue, placeholder: '值（开关填 true/false）' })
-          .layoutWeight(1)
+          .layoutWeight(1).height(42)
           .onChange((v: string) => (this.draftValue = v))
-        Button('添加动作').fontSize(12).height(36).backgroundColor(ACCENT)
+        Button('添加动作').fontSize(12).height(42).padding({ left: 12, right: 12 }).backgroundColor(ACCENT)
           .onClick(() => this.appendAction())
       }
       .width('100%')
 
       ForEach(this.draftActions, (a: DraftAction, index: number) => {
-        Row() {
-          Text(this.actionText(a)).fontSize(12).fontColor('#5A6476').layoutWeight(1)
-          Text('移除').fontSize(12).fontColor('#B42318').onClick(() => this.removeAction(index))
+        Row({ space: 8 }) {
+          Text(this.actionText(a)).fontSize(12).fontColor('#4B5565').layoutWeight(1)
+          Text('移除').fontSize(12).fontColor('#B42318')
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .backgroundColor('#FEE4E2').borderRadius(8)
+            .onClick(() => this.removeAction(index))
         }
         .width('100%')
-      }, (a: DraftAction, index: number) => `${index}:${a.deviceId}:${a.capability}`)
+      }, (a: DraftAction, index: number) => `${index}:${a.deviceId}:${a.capability}:${a.value}`)
 
       Row({ space: 8 }) {
         Button('保存自动化').layoutWeight(1).height(40).backgroundColor(ACCENT)
@@ -361,15 +390,21 @@ export struct AdminAutomationTab {
   build() {
     Column() {
       Row() {
-        Text('自动化').fontSize(22).fontWeight(FontWeight.Bold).layoutWeight(1)
-        Button('+ 新建').fontSize(12).height(32).backgroundColor(ACCENT)
+        Column({ space: 2 }) {
+          Text('自动化').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text(`${this.automations.length} 条规则 · 定时 / 手动触发`)
+            .fontSize(11).fontColor('#7B8494')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Button('+ 新建').fontSize(12).height(36).padding({ left: 14, right: 14 }).backgroundColor(ACCENT)
           .onClick(() => (this.showForm = !this.showForm))
       }
-      .width('92%')
-      .margin({ top: 18, bottom: 10 })
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 10 })
 
       Scroll() {
-        Column({ space: 10 }) {
+        Column({ space: 12 }) {
           if (this.showForm) this.formPanel()
           ForEach(this.automations, (a: AutomationRecord) => {
             this.automationCard(a)
@@ -381,10 +416,11 @@ export struct AdminAutomationTab {
               .width('100%').textAlign(TextAlign.Center).margin({ top: 40 })
           }
         }
-        .width('92%')
-        .padding({ bottom: 24 })
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 24 })
       }
       .layoutWeight(1)
+      .width('100%')
       .scrollBar(BarState.Off)
     }
     .width('100%').height('100%').backgroundColor(BG)

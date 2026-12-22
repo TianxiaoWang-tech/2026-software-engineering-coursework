@@ -83,64 +83,93 @@ struct LoginPage {
   }
 
   build() {
-    Column({ space: 18 }) {
-      Text('家居设备控制').fontSize(28).fontWeight(FontWeight.Bold).margin({ top: 60 })
-      Text('OpenHarmony 网关 · 加密连接').fontSize(14).fontColor('#666')
+    Scroll() {
+      Column({ space: 16 }) {
+        Column({ space: 8 }) {
+          Text('⌂')
+            .fontSize(32).fontColor('#FFFFFF')
+            .width(68).height(68).textAlign(TextAlign.Center)
+            .backgroundColor('#4C7DF0').borderRadius(22)
+            .margin({ top: 44 })
+          Text('家居设备控制').fontSize(26).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text('OpenHarmony 网关 · 局域网优先 · 加密连接')
+            .fontSize(12).fontColor('#7B8494')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
 
-      Row({ space: 8 }) {
-        TextInput({ text: this.host, placeholder: 'wss://gateway.example' })
-          .layoutWeight(2)
-          .onChange((v: string) => {
-            this.host = v;
-            if (this.showDemoAccounts && v.trim().toLowerCase().startsWith('wss://')) {
-              this.showDemoAccounts = false;
-              this.password = '';
-            }
-          })
-        TextInput({ text: this.port, placeholder: '端口' })
-          .layoutWeight(1)
-          .type(InputType.Number)
-          .onChange((v: string) => (this.port = v))
-      }.width('86%')
-
-      TextInput({ text: this.user, placeholder: '用户名' })
-        .width('86%')
-        .onChange((v: string) => (this.user = v))
-
-      TextInput({ text: this.password, placeholder: '口令' })
-        .width('86%')
-        .type(InputType.Password)
-        .onChange((v: string) => (this.password = v))
-
-      Button(this.busy ? '连接中…' : '连接并登录')
-        .width('86%')
-        .height(46)
-        .enabled(!this.busy)
-        .onClick(() => this.doLogin())
-
-      Text(this.status).fontSize(12).fontColor('#888')
-
-      if (!this.host.trim().toLowerCase().startsWith('wss://')) {
-        Button(this.showDemoAccounts ? '关闭演示账号' : '使用演示账号')
-          .fontSize(12)
-          .onClick(() => {
-            this.showDemoAccounts = !this.showDemoAccounts;
-            if (!this.showDemoAccounts) this.password = '';
-          })
-        if (this.showDemoAccounts) {
-          Column({ space: 2 }) {
-            this.accountRow('管理员', 'admin', 'admin12345', '全部权限：设备/网关/成员/自动化', '#4C7DF0')
-            this.accountRow('普通用户', 'member', 'member12345', '可控制管理员授权的设备与自动化', '#1D9A6C')
-            this.accountRow('访客只读', 'guest', 'guest12345', '只能查看，不能控制设备', '#B0B7C3')
+        Column({ space: 12 }) {
+          Text('连接网关').fontSize(14).fontWeight(FontWeight.Bold).fontColor('#1F2937').width('100%')
+          Text('网关地址 / 端口').fontSize(11).fontColor('#7B8494').width('100%')
+          Row({ space: 8 }) {
+            TextInput({ text: this.host, placeholder: '例如 192.168.1.10 或 wss://gateway.example' })
+              .layoutWeight(2).height(44)
+              .onChange((v: string) => {
+                this.host = v;
+                if (this.showDemoAccounts && v.trim().toLowerCase().startsWith('wss://')) {
+                  this.showDemoAccounts = false;
+                  this.password = '';
+                }
+              })
+            TextInput({ text: this.port, placeholder: '端口' })
+              .layoutWeight(1).height(44)
+              .type(InputType.Number)
+              .onChange((v: string) => (this.port = v))
           }
-          .width('86%').padding(12).backgroundColor('#FFFFFF').borderRadius(12)
+          .width('100%')
+
+          Text('用户名').fontSize(11).fontColor('#7B8494').width('100%')
+          TextInput({ text: this.user, placeholder: '用户名' })
+            .width('100%').height(44)
+            .onChange((v: string) => (this.user = v))
+
+          Text('口令').fontSize(11).fontColor('#7B8494').width('100%')
+          TextInput({ text: this.password, placeholder: '口令' })
+            .width('100%').height(44)
+            .type(InputType.Password)
+            .onChange((v: string) => (this.password = v))
+
+          Button(this.busy ? '连接中…' : '连接并登录')
+            .width('100%')
+            .height(46)
+            .backgroundColor('#4C7DF0')
+            .enabled(!this.busy)
+            .onClick(() => this.doLogin())
+
+          if (this.status.length > 0) {
+            Text(this.status).fontSize(11).fontColor('#7B8494').width('100%').textAlign(TextAlign.Center)
+          }
+        }
+        .width('100%').padding(18).backgroundColor('#FFFFFF').borderRadius(20)
+
+        if (!this.host.trim().toLowerCase().startsWith('wss://')) {
+          Column({ space: 10 }) {
+            Row() {
+              Text('演示账号').fontSize(13).fontWeight(FontWeight.Bold).fontColor('#1F2937').layoutWeight(1)
+              Button(this.showDemoAccounts ? '收起' : '展开')
+                .fontSize(11).height(30).padding({ left: 10, right: 10 })
+                .backgroundColor('#EEF3FF').fontColor('#4C7DF0')
+                .onClick(() => {
+                  this.showDemoAccounts = !this.showDemoAccounts;
+                  if (!this.showDemoAccounts) this.password = '';
+                })
+            }
+            .width('100%')
+            if (this.showDemoAccounts) {
+              this.accountRow('管理员', 'admin', 'admin12345', '全部权限：设备/网关/成员/自动化', '#4C7DF0')
+              this.accountRow('普通用户', 'member', 'member12345', '可控制管理员授权的设备与自动化', '#1D9A6C')
+              this.accountRow('访客只读', 'guest', 'guest12345', '只能查看，不能控制设备', '#8A94A6')
+            }
+          }
+          .width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(18)
         }
       }
-
-      Blank()
+      .width('100%')
+      .padding({ left: 20, right: 20, bottom: 28 })
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F5F6F8')
+    .scrollBar(BarState.Off)
+    .backgroundColor('#F4F6FB')
   }
 }

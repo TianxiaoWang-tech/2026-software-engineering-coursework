@@ -95,80 +95,112 @@ export struct AdminProfileTab {
 
   @Builder
   gatewayCard(g: GatewayRecord) {
-    Column({ space: 6 }) {
-      Row() {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        Text(g.type === 'gree' ? '❄' : (g.type === 'lan' ? '⌂' : '◈'))
+          .fontSize(17).fontColor(ACCENT)
+          .width(36).height(36).textAlign(TextAlign.Center)
+          .backgroundColor('#EEF3FF').borderRadius(11)
         Column({ space: 2 }) {
-          Text(g.name).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
-          Text(`${g.endpoint} · ${g.deviceCount} 台设备 · ${g.online ? '在线' : '离线'}`)
-            .fontSize(11).fontColor('#8A94A6')
+          Text(g.name).fontSize(14).fontWeight(FontWeight.Medium).fontColor('#1F2937')
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(`${g.deviceCount} 台设备 · ${g.online ? '在线' : '离线'}`)
+            .fontSize(11).fontColor(g.online ? '#1D9A6C' : '#9AA3B2')
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
         Text(g.type.toUpperCase()).fontSize(10).fontColor(ACCENT)
-          .backgroundColor('#E8EEFC').padding({ left: 8, right: 8, top: 3, bottom: 3 }).borderRadius(8)
+          .backgroundColor('#EEF3FF').padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(8)
       }
       .width('100%')
-      Row({ space: 8 }) {
-        Button('设备选择').fontSize(11).height(30).backgroundColor('#E8EEFC').fontColor(ACCENT)
+      Text(g.endpoint)
+        .fontSize(10).fontColor('#9AA3B2')
+        .width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+        Button('设备选择').fontSize(11).height(30).padding({ left: 10, right: 10 })
+          .backgroundColor('#EEF3FF').fontColor(ACCENT)
+          .margin({ right: 8, bottom: 6 })
           .onClick(() => this.openDeviceSelection(g))
-        Button('刷新').fontSize(11).height(30).backgroundColor('#E8EEFC').fontColor(ACCENT)
+        Button('刷新').fontSize(11).height(30).padding({ left: 10, right: 10 })
+          .backgroundColor('#EEF3FF').fontColor(ACCENT)
+          .margin({ right: 8, bottom: 6 })
           .onClick(() => this.refreshGateway(g))
-        Button('移除').fontSize(11).height(30).backgroundColor('#FEE4E2').fontColor('#B42318')
+        Button('移除').fontSize(11).height(30).padding({ left: 10, right: 10 })
+          .backgroundColor('#FEE4E2').fontColor('#B42318')
+          .margin({ right: 8, bottom: 6 })
           .onClick(() => this.removeGateway(g))
       }
       .width('100%')
     }
-    .width('100%').padding(14).backgroundColor(CARD).borderRadius(14)
+    .width('100%').padding(14).backgroundColor('#F8FAFE').borderRadius(14)
+    .margin({ bottom: 10 })
   }
 
   build() {
     Column() {
       Row() {
-        Text('我的').fontSize(22).fontWeight(FontWeight.Bold).layoutWeight(1)
+        Column({ space: 2 }) {
+          Text('我的').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text('管理员账户与设备接入管理').fontSize(11).fontColor('#7B8494')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
       }
-      .width('92%').margin({ top: 18, bottom: 10 })
+      .width('100%').padding({ left: 16, right: 16, top: 16, bottom: 10 })
 
       Scroll() {
         Column({ space: 12 }) {
-          Column({ space: 4 }) {
-            Text(gateway.currentDisplayName.length > 0 ? gateway.currentDisplayName : gateway.currentUserName)
-              .fontSize(20).fontWeight(FontWeight.Bold).fontColor('#1F2937')
-            Text(`${gateway.currentUserName} · 管理员`).fontSize(12).fontColor('#8A94A6')
+          Row({ space: 12 }) {
+            Text((gateway.currentDisplayName.length > 0 ? gateway.currentDisplayName : gateway.currentUserName).slice(0, 1).toUpperCase())
+              .fontSize(20).fontWeight(FontWeight.Bold).fontColor(ACCENT)
+              .width(48).height(48).textAlign(TextAlign.Center)
+              .backgroundColor('#EEF3FF').borderRadius(16)
+            Column({ space: 4 }) {
+              Text(gateway.currentDisplayName.length > 0 ? gateway.currentDisplayName : gateway.currentUserName)
+                .fontSize(19).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+              Text(`${gateway.currentUserName} · 管理员`).fontSize(12).fontColor('#7B8494')
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
           }
-          .alignItems(HorizontalAlign.Start)
           .width('100%').padding(16).backgroundColor(CARD).borderRadius(16)
 
           Column() {
-            Text('网关 / 协议接入').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937').width('100%')
-              .margin({ bottom: 8 })
+            Row() {
+              Text('网关 / 协议接入').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937').layoutWeight(1)
+              Text(`${this.gateways.length} 个`).fontSize(11).fontColor('#7B8494')
+            }
+            .width('100%')
+            .margin({ bottom: 10 })
             if (this.gateways.length === 0) {
               Text('还没有接入网关或协议设备').fontSize(12).fontColor('#8A94A6').width('100%')
+                .padding({ top: 8, bottom: 8 })
             } else {
               ForEach(this.gateways, (g: GatewayRecord) => {
                 this.gatewayCard(g)
-              }, (g: GatewayRecord) => g.id)
+              }, (g: GatewayRecord) => g.id + ':' + g.online + ':' + g.deviceCount)
             }
-            Button('+ 添加网关 / 协议设备').fontSize(12).height(36).backgroundColor('#E8EEFC').fontColor(ACCENT)
-              .margin({ top: 8 })
+            Button('+ 添加网关 / 协议设备').fontSize(12).height(40).width('100%')
+              .backgroundColor('#EEF3FF').fontColor(ACCENT)
+              .margin({ top: 2 })
               .onClick(() => router.pushUrl({ url: 'pages/AddGatewayPage' }))
           }
           .width('100%').padding(16).backgroundColor(CARD).borderRadius(16)
 
           Column({ space: 8 }) {
             Row() {
-              Text('修改口令').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937').layoutWeight(1)
-              Button(this.showPassword ? '收起' : '展开').fontSize(12).height(30)
-                .backgroundColor('#E8EEFC').fontColor(ACCENT)
+              Text('修改口令').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937').layoutWeight(1)
+              Button(this.showPassword ? '收起' : '展开').fontSize(12).height(32)
+                .backgroundColor('#EEF3FF').fontColor(ACCENT)
                 .onClick(() => (this.showPassword = !this.showPassword))
             }
             .width('100%')
             if (this.showPassword) {
               TextInput({ text: this.oldPassword, placeholder: '旧口令' })
-                .width('100%').type(InputType.Password).onChange((v: string) => (this.oldPassword = v))
+                .width('100%').height(42).type(InputType.Password).onChange((v: string) => (this.oldPassword = v))
               TextInput({ text: this.newPassword, placeholder: '新口令（至少 6 位）' })
-                .width('100%').type(InputType.Password).onChange((v: string) => (this.newPassword = v))
-              Button('确认修改').width('100%').height(38).backgroundColor(ACCENT)
+                .width('100%').height(42).type(InputType.Password).onChange((v: string) => (this.newPassword = v))
+              Button('确认修改').width('100%').height(42).backgroundColor(ACCENT)
                 .onClick(() => this.changePassword())
             }
           }
@@ -177,9 +209,9 @@ export struct AdminProfileTab {
           Button('退出登录').width('100%').height(44).backgroundColor('#FEE4E2').fontColor('#B42318')
             .onClick(() => this.logout())
         }
-        .width('92%').padding({ bottom: 24 })
+        .width('100%').padding({ left: 16, right: 16, bottom: 24 })
       }
-      .layoutWeight(1).scrollBar(BarState.Off)
+      .layoutWeight(1).width('100%').scrollBar(BarState.Off)
     }
     .width('100%').height('100%').backgroundColor(BG)
   }

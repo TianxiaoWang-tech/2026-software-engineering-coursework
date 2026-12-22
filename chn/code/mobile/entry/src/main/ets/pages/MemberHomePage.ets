@@ -239,42 +239,59 @@ struct MemberHomePage {
   @Builder
   centerCard(c: MemberCenterCard) {
     Column({ space: 5 }) {
-      Text(c.title).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#FFFFFF')
-      Text(c.desc).fontSize(11).fontColor('#FFFFFFCC')
+      Text(c.title).fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+      Text(c.desc).fontSize(11).fontColor('#EAF0FF')
     }
     .alignItems(HorizontalAlign.Start)
-    .padding(13)
+    .justifyContent(FlexAlign.Center)
+    .padding(14)
     .width('100%')
     .height('100%')
-    .borderRadius(14)
+    .borderRadius(16)
     .backgroundColor(c.color)
     .onClick(() => this.openPage(c.page))
   }
 
   @Builder
   deviceRow(d: DeviceRecord) {
-    Row() {
+    Row({ space: 12 }) {
+      Text(d.category === 'light' ? '💡'
+        : d.category === 'ac' ? '❄️'
+          : d.category === 'sensor' ? '🌡️'
+            : d.category === 'lock' ? '🔒' : '📦')
+        .fontSize(20)
+        .width(40)
+        .height(40)
+        .textAlign(TextAlign.Center)
+        .backgroundColor('#EEF3FF')
+        .borderRadius(12)
       Column({ space: 3 }) {
-        Text(d.name).fontSize(15).fontColor('#1F2937')
+        Text(d.name).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(`${this.areaName(d.areaId)} · ${d.online ? '在线' : '离线'}`)
-          .fontSize(11).fontColor(d.online ? '#1D9A6C' : '#B0B7C3')
+          .fontSize(11).fontColor(d.online ? '#1D9A6C' : '#9AA3B2')
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      Column({ space: 3 }) {
-        Text(this.summaryOf(d)).fontSize(12).fontColor('#5A6476').textAlign(TextAlign.End)
+      Column({ space: 4 }) {
+        Text(this.summaryOf(d)).fontSize(12).fontColor('#4B5565').textAlign(TextAlign.End)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.controlLabel(d))
           .fontSize(10)
           .fontColor(this.controlLabel(d) === '权限不足' ? '#B42318'
-            : (this.controlLabel(d) === '可控' ? ACCENT : '#B0B7C3'))
+            : (this.controlLabel(d) === '可控' ? ACCENT : '#9AA3B2'))
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .backgroundColor(this.controlLabel(d) === '权限不足' ? '#FEE4E2'
+            : (this.controlLabel(d) === '可控' ? '#EEF3FF' : '#F1F3F7'))
+          .borderRadius(8)
       }
       .alignItems(HorizontalAlign.End)
     }
     .width('100%')
-    .padding(13)
+    .padding(14)
     .backgroundColor(CARD)
-    .borderRadius(12)
-    .margin({ bottom: 8 })
+    .borderRadius(14)
+    .margin({ bottom: 10 })
     .onClick(() => this.openDevice(d))
   }
 
@@ -295,6 +312,7 @@ struct MemberHomePage {
           : `${this.devices.length} 台设备 · ${this.online} 台在线 · 管理员授权可见`)
           .fontSize(11).fontColor('#D9E3FF').width('100%')
       }
+      .width('100%')
       .padding({ left: 20, right: 20, top: 20, bottom: 18 })
       .backgroundColor('#4C7DF0')
       .borderRadius({ bottomLeft: 22, bottomRight: 22 })
@@ -310,26 +328,29 @@ struct MemberHomePage {
       .rowsTemplate('1fr 1fr')
       .rowsGap(10)
       .columnsGap(10)
-      .width('92%')
-      .height(168)
+      .width('100%')
+      .padding({ left: 16, right: 16 })
+      .height(176)
       .margin({ top: 14 })
 
-      Text('设备').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
-        .width('92%').margin({ top: 14, bottom: 8 })
+      Text('设备').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+        .width('100%').padding({ left: 16, right: 16 })
+        .margin({ top: 16, bottom: 8 })
 
       Scroll() {
         Column() {
           ForEach(this.devices, (d: DeviceRecord) => {
             this.deviceRow(d)
-          }, (d: DeviceRecord) => d.id + ':' + d.online.toString() + ':' + (this.hasControl(d) ? '1' : '0'))
+          }, (d: DeviceRecord) => `${d.id}:${d.online ? 1 : 0}:${this.hasControl(d) ? 1 : 0}:${this.summaryOf(d)}`)
           if (this.devices.length === 0) {
             Text(this.loadingDevices ? '正在加载设备…' : '管理员尚未开放设备')
               .fontSize(13).fontColor('#8A94A6').margin({ top: 30 })
           }
         }
-        .width('92%')
-        .padding({ bottom: 16 })
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 16 })
       }
+      .width('100%')
       .layoutWeight(1)
       .scrollBar(BarState.Off)
     }
@@ -343,12 +364,13 @@ struct MemberHomePage {
       Column({ space: 10 }) {
         Row() {
           Text('自动化与场景').fontSize(22).fontWeight(FontWeight.Bold).layoutWeight(1)
-          Button('刷新').fontSize(12).height(30).backgroundColor('#E8EEFC').fontColor(ACCENT)
+          Button('刷新').fontSize(12).height(32).padding({ left: 12, right: 12 })
+            .backgroundColor('#E8EEFC').fontColor(ACCENT)
             .onClick(() => this.refreshAutomation())
         }
-        .width('92%').margin({ top: 18, bottom: 6 })
+        .width('100%').margin({ top: 18, bottom: 6 })
 
-        Text('场景').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#5A6476').width('92%')
+        Text('场景').fontSize(13).fontWeight(FontWeight.Bold).fontColor('#7B8494').width('100%')
         ForEach(this.scenes, (s: SceneRecord) => {
           Row() {
             Column({ space: 2 }) {
@@ -367,14 +389,14 @@ struct MemberHomePage {
                 : (s.allowedToRun === false ? '#B42318' : (s.enabled ? '#FFFFFF' : '#8A94A6')))
               .onClick(() => this.runScene(s))
           }
-          .width('92%').padding(13).backgroundColor(CARD).borderRadius(12)
+          .width('100%').padding(14).backgroundColor(CARD).borderRadius(14)
         }, (s: SceneRecord) => s.id + ':' + (s.enabled ? '1' : '0')
           + ':' + (s.allowedToRun === false ? '0' : '1') + ':' + s.name)
         if (this.scenes.length === 0) {
-          Text('暂无可见场景').fontSize(12).fontColor('#8A94A6').width('92%')
+          Text('暂无可见场景').fontSize(12).fontColor('#8A94A6').width('100%')
         }
 
-        Text('自动化').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#5A6476').width('92%')
+        Text('自动化').fontSize(13).fontWeight(FontWeight.Bold).fontColor('#7B8494').width('100%')
           .margin({ top: 8 })
         ForEach(this.automations, (a: AutomationRecord) => {
           Row() {
@@ -394,23 +416,24 @@ struct MemberHomePage {
                 : (a.allowedToRun === false ? '#B42318' : (a.enabled ? '#FFFFFF' : '#8A94A6')))
               .onClick(() => this.runAutomation(a))
           }
-          .width('92%').padding(13).backgroundColor(CARD).borderRadius(12)
+          .width('100%').padding(14).backgroundColor(CARD).borderRadius(14)
         }, (a: AutomationRecord) => a.id + ':' + (a.enabled ? '1' : '0')
           + ':' + (a.allowedToRun === false ? '0' : '1') + ':' + a.name)
         if (this.automations.length === 0) {
-          Text('暂无可见自动化').fontSize(12).fontColor('#8A94A6').width('92%')
+          Text('暂无可见自动化').fontSize(12).fontColor('#8A94A6').width('100%')
         }
 
         Text(this.isGuest()
           ? '访客账号只能查看，不能执行场景或自动化。'
           : '普通用户只能查看和执行管理员开放的自动化；创建、删除请使用管理员账号。')
-          .fontSize(11).fontColor('#9AA3B2').width('92%').margin({ top: 10, bottom: 4 })
+          .fontSize(11).fontColor('#9AA3B2').width('100%').margin({ top: 10, bottom: 4 })
         Text(this.isGuest()
           ? '如需控制设备，请退出后使用 member 或 admin 登录。'
           : '标记“权限不足”的条目仍可点击，会提示具体原因，请联系管理员在“自动化”页开启。')
-          .fontSize(11).fontColor('#9AA3B2').width('92%').margin({ bottom: 20 })
+          .fontSize(11).fontColor('#9AA3B2').width('100%').margin({ bottom: 20 })
       }
       .width('100%')
+      .padding({ left: 16, right: 16, bottom: 16 })
     }
     .width('100%').height('100%').scrollBar(BarState.Off)
   }
@@ -422,7 +445,7 @@ struct MemberHomePage {
         Row() {
           Text('我的').fontSize(22).fontWeight(FontWeight.Bold).layoutWeight(1)
         }
-        .width('92%').margin({ top: 18, bottom: 6 })
+        .width('100%').margin({ top: 18, bottom: 6 })
 
         Column({ space: 4 }) {
           Text(gateway.currentDisplayName.length > 0 ? gateway.currentDisplayName : gateway.currentUserName)
@@ -432,7 +455,7 @@ struct MemberHomePage {
             .margin({ top: 6 })
         }
         .alignItems(HorizontalAlign.Start)
-        .width('92%').padding(16).backgroundColor(CARD).borderRadius(16)
+        .width('100%').padding(16).backgroundColor(CARD).borderRadius(16)
 
         Column({ space: 5 }) {
           Text('权限说明').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
@@ -451,12 +474,12 @@ struct MemberHomePage {
           }
         }
         .alignItems(HorizontalAlign.Start)
-        .width('92%').padding(16).backgroundColor(CARD).borderRadius(16)
+        .width('100%').padding(16).backgroundColor(CARD).borderRadius(16)
 
         Column({ space: 8 }) {
           Row() {
-            Text('修改口令').fontSize(15).fontWeight(FontWeight.Medium).layoutWeight(1)
-            Button(this.showPassword ? '收起' : '展开').fontSize(12).height(30)
+            Text('修改口令').fontSize(15).fontWeight(FontWeight.Bold).layoutWeight(1)
+            Button(this.showPassword ? '收起' : '展开').fontSize(12).height(32)
               .backgroundColor('#E8EEFC').fontColor(ACCENT)
               .onClick(() => (this.showPassword = !this.showPassword))
           }
@@ -468,17 +491,17 @@ struct MemberHomePage {
             TextInput({ text: this.newPassword, placeholder: '新口令（至少 6 位）' })
               .width('100%').type(InputType.Password)
               .onChange((v: string) => (this.newPassword = v))
-            Button('确认修改').width('100%').height(38).backgroundColor(ACCENT)
+            Button('确认修改').width('100%').height(40).backgroundColor(ACCENT)
               .onClick(() => this.changePassword())
           }
         }
-        .width('92%').padding(16).backgroundColor(CARD).borderRadius(16)
+        .width('100%').padding(16).backgroundColor(CARD).borderRadius(16)
 
-        Button('退出登录').width('92%').height(44).backgroundColor('#FEE4E2').fontColor('#B42318')
+        Button('退出登录').width('100%').height(44).backgroundColor('#FEE4E2').fontColor('#B42318')
           .onClick(() => this.logout())
       }
       .width('100%')
-      .padding({ bottom: 24 })
+      .padding({ left: 16, right: 16, bottom: 24 })
     }
     .width('100%').height('100%').scrollBar(BarState.Off)
   }
@@ -486,36 +509,46 @@ struct MemberHomePage {
   @Builder
   bottomNav() {
     Row() {
-      this.navButton('设备', 'devices')
-      this.navButton('自动化', 'automation')
-      this.navButton('我的', 'profile')
+      this.navButton('▦', '设备', 'devices')
+      this.navButton('⚡', '自动化', 'automation')
+      this.navButton('◉', '我的', 'profile')
     }
     .width('100%')
-    .height(58)
+    .height(64)
+    .padding({ left: 6, right: 6 })
     .backgroundColor(CARD)
-    .borderRadius({ topLeft: 18, topRight: 18 })
+    .borderRadius({ topLeft: 20, topRight: 20 })
   }
 
   @Builder
-  navButton(label: string, key: string) {
-    Text(label)
-      .fontSize(13)
-      .fontColor(this.activeTab === key ? ACCENT : '#8A94A6')
-      .fontWeight(this.activeTab === key ? FontWeight.Medium : FontWeight.Normal)
-      .layoutWeight(1)
-      .height('100%')
-      .textAlign(TextAlign.Center)
-      .onClick(() => {
-        this.activeTab = key;
-        if (key === 'devices') this.refreshDevices();
-        if (key === 'automation') this.refreshAutomation();
-      })
+  navButton(icon: string, label: string, key: string) {
+    Column({ space: 2 }) {
+      Text(icon)
+        .fontSize(16)
+        .fontColor(this.activeTab === key ? ACCENT : '#9AA3B2')
+      Text(label)
+        .fontSize(11)
+        .fontColor(this.activeTab === key ? ACCENT : '#8A94A6')
+        .fontWeight(this.activeTab === key ? FontWeight.Medium : FontWeight.Normal)
+    }
+    .justifyContent(FlexAlign.Center)
+    .layoutWeight(1)
+    .height('100%')
+    .onClick(() => {
+      this.activeTab = key;
+      if (key === 'devices') this.refreshDevices();
+      if (key === 'automation') this.refreshAutomation();
+    })
   }
 
   build() {
     Column() {
       if (!this.connected) {
-        Text('网关连接已断开').fontSize(12).fontColor('#B42318').margin({ top: 12 })
+        Text('网关连接已断开，正在尝试恢复')
+          .fontSize(12).fontColor('#B42318')
+          .width('100%').textAlign(TextAlign.Center)
+          .padding({ top: 8, bottom: 8 })
+          .backgroundColor('#FEE4E2')
       }
       Column() {
         if (this.activeTab === 'devices') {

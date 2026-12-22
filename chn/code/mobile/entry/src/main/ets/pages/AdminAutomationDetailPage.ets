@@ -235,9 +235,9 @@ struct AdminAutomationDetailPage {
     Text(d.name)
       .fontSize(12)
       .fontColor(this.selectedDeviceId === d.id ? '#FFFFFF' : ACCENT)
-      .backgroundColor(this.selectedDeviceId === d.id ? ACCENT : '#E8EEFC')
-      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-      .borderRadius(10)
+      .backgroundColor(this.selectedDeviceId === d.id ? ACCENT : '#EEF3FF')
+      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .borderRadius(12)
       .onClick(() => this.chooseDevice(d.id))
   }
 
@@ -246,39 +246,49 @@ struct AdminAutomationDetailPage {
     Text(cap.label ?? cap.kind)
       .fontSize(12)
       .fontColor(this.selectedCapability === cap.kind ? '#FFFFFF' : ACCENT)
-      .backgroundColor(this.selectedCapability === cap.kind ? ACCENT : '#E8EEFC')
-      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-      .borderRadius(10)
+      .backgroundColor(this.selectedCapability === cap.kind ? ACCENT : '#EEF3FF')
+      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .borderRadius(12)
       .onClick(() => (this.selectedCapability = cap.kind))
   }
 
   @Builder
   actionRow(a: EditAction, index: number) {
     Row({ space: 8 }) {
-      Text(this.actionText(a)).fontSize(12).fontColor('#5A6476').layoutWeight(1)
+      Text(this.actionText(a)).fontSize(12).fontColor('#4B5565').layoutWeight(1)
       Text('移除').fontSize(12).fontColor('#B42318')
+        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+        .backgroundColor('#FEE4E2').borderRadius(8)
         .onClick(() => this.removeAction(index))
     }
     .width('100%')
-    .padding({ top: 5, bottom: 5 })
+    .padding({ top: 6, bottom: 6 })
   }
 
   build() {
     Column() {
       Row({ space: 10 }) {
-        Button('返回').fontSize(12).height(32).backgroundColor('#E8EEFC').fontColor(ACCENT)
+        Button('←').fontSize(16).width(38).height(38).padding(0)
+          .backgroundColor('#EEF3FF').fontColor(ACCENT)
           .onClick(() => router.back())
-        Text('自动化详情').fontSize(22).fontWeight(FontWeight.Bold).layoutWeight(1)
-        Button('立即执行').fontSize(12).height(32).backgroundColor('#E8EEFC').fontColor(ACCENT)
+        Column({ space: 1 }) {
+          Text('自动化详情').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text('修改触发、动作与普通用户权限').fontSize(10).fontColor('#7B8494')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Button('立即执行').fontSize(12).height(34).padding({ left: 12, right: 12 })
+          .backgroundColor('#EEF3FF').fontColor(ACCENT)
           .onClick(() => this.runNow())
       }
-      .width('92%').margin({ top: 18, bottom: 10 })
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 14, bottom: 10 })
 
       Scroll() {
         Column({ space: 12 }) {
           Column({ space: 8 }) {
             TextInput({ text: this.name, placeholder: '自动化名称' })
-              .width('100%')
+              .width('100%').height(44)
               .onChange((v: string) => (this.name = v))
             Row() {
               Text('启用').fontSize(13).fontColor('#5A6476').layoutWeight(1)
@@ -354,9 +364,9 @@ struct AdminAutomationDetailPage {
 
             Row({ space: 8 }) {
               TextInput({ text: this.draftValue, placeholder: '值，例如 true / 30 / cool' })
-                .layoutWeight(1)
+                .layoutWeight(1).height(42)
                 .onChange((v: string) => (this.draftValue = v))
-              Button('添加').fontSize(12).height(36).backgroundColor(ACCENT)
+              Button('添加').fontSize(12).height(42).padding({ left: 16, right: 16 }).backgroundColor(ACCENT)
                 .onClick(() => this.appendAction())
             }
             .width('100%')
@@ -393,9 +403,10 @@ struct AdminAutomationDetailPage {
           .width('100%')
           .padding({ bottom: 24 })
         }
-        .width('92%')
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 24 })
       }
-      .layoutWeight(1).scrollBar(BarState.Off)
+      .layoutWeight(1).width('100%').scrollBar(BarState.Off)
     }
     .width('100%').height('100%').backgroundColor(BG)
   }

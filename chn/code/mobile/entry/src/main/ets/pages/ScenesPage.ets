@@ -95,40 +95,65 @@ struct ScenesPage {
   }
 
   build() {
-    Column({ space: 12 }) {
-      Text('场景').fontSize(22).fontWeight(FontWeight.Bold).width('92%').margin({ top: 16 })
-
-      List({ space: 12 }) {
-        ForEach(this.scenes, (s: SceneView) => {
-          ListItem() {
-            Row() {
-              Column({ space: 4 }) {
-                Text(s.name).fontSize(16).fontWeight(FontWeight.Medium)
-                Text(`${s.actionCount} 个动作 · ${s.enabled ? '已启用' : '已停用'}${s.allowedToRun ? '' : ' · 权限不足'}`)
-                  .fontSize(11).fontColor(s.allowedToRun ? '#888' : '#B42318')
-              }.alignItems(HorizontalAlign.Start)
-              Blank()
-              Button(this.runLabel(s))
-                .height(34)
-                .fontSize(13)
-                .backgroundColor(s.allowedToRun ? '#4C7DF0' : '#FEE4E2')
-                .fontColor(s.allowedToRun ? '#FFFFFF' : '#B42318')
-                .enabled(this.running === '' && s.enabled)
-                .onClick(() => this.run(s.id))
-            }
-            .padding(14)
-            .backgroundColor(Color.White)
-            .borderRadius(12)
-          }
-        })
+    Column() {
+      Row() {
+        Column({ space: 2 }) {
+          Text('场景').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text(`${this.scenes.length} 个可见场景 · 一键执行组合动作`)
+            .fontSize(11).fontColor('#7B8494')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
       }
-      .layoutWeight(1)
-      .width('92%')
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 10 })
 
-      Text('自动化规则（定时/状态触发）由网关执行，断网亦有效').fontSize(11).fontColor('#999').margin({ bottom: 16 })
+      if (this.scenes.length === 0) {
+        Text('暂无可见场景')
+          .fontSize(13).fontColor('#8A94A6').width('100%').textAlign(TextAlign.Center).margin({ top: 48 })
+      } else {
+        List({ space: 12 }) {
+          ForEach(this.scenes, (s: SceneView) => {
+            ListItem() {
+              Row({ space: 12 }) {
+                Text('✦')
+                  .fontSize(18).fontColor('#FFFFFF')
+                  .width(40).height(40).textAlign(TextAlign.Center)
+                  .backgroundColor('#9575CD').borderRadius(12)
+                Column({ space: 4 }) {
+                  Text(s.name).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+                  Text(`${s.actionCount} 个动作 · ${s.enabled ? '已启用' : '已停用'}${s.allowedToRun ? '' : ' · 权限不足'}`)
+                    .fontSize(11).fontColor(s.allowedToRun ? '#7B8494' : '#B42318')
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                Button(this.runLabel(s))
+                  .height(34).fontSize(12).padding({ left: 12, right: 12 })
+                  .backgroundColor(s.allowedToRun && s.enabled ? '#4C7DF0' : '#F1F3F7')
+                  .fontColor(s.allowedToRun && s.enabled ? '#FFFFFF' : '#8A94A6')
+                  .enabled(this.running === '' && s.enabled && s.allowedToRun)
+                  .onClick(() => this.run(s.id))
+              }
+              .width('100%')
+              .padding(16)
+              .backgroundColor(Color.White)
+              .borderRadius(16)
+            }
+          }, (s: SceneView) => `${s.id}:${s.enabled ? 1 : 0}:${s.allowedToRun ? 1 : 0}`)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+        .scrollBar(BarState.Off)
+      }
+
+      Text('自动化规则（定时/状态触发）由网关执行，断网亦有效')
+        .fontSize(11).fontColor('#9AA3B2')
+        .width('100%').textAlign(TextAlign.Center)
+        .padding({ top: 10, bottom: 16 })
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F5F6F8')
+    .backgroundColor('#F4F6FB')
   }
 }

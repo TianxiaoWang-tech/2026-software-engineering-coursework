@@ -10,6 +10,8 @@ import { promptAction } from '@kit.ArkUI';
 import { gateway } from '../net/GatewayClient';
 import { GatewayRecord, GatewayDriverManifest, GatewayDriverConfigField } from '../model/Types';
 
+const ACCENT: string = '#4C7DF0';
+
 @Entry
 @Component
 struct AddGatewayPage {
@@ -188,14 +190,14 @@ struct AddGatewayPage {
 
   @Builder
   configField(field: GatewayDriverConfigField) {
-    Column({ space: 4 }) {
-      Text(field.label ?? field.key).fontSize(13).fontColor('#5A6476').width('100%')
+    Column({ space: 5 }) {
+      Text(field.label ?? field.key).fontSize(12).fontColor('#7B8494').width('100%')
       if (field.type === 'boolean') {
         Toggle({ type: ToggleType.Switch, isOn: this.fieldValue(field.key) === 'true' })
           .onChange((on: boolean) => this.setFieldValue(field.key, on ? 'true' : 'false'))
       } else {
         TextInput({ text: this.fieldValue(field.key), placeholder: field.placeholder ?? '' })
-          .width('100%')
+          .width('100%').height(44)
           .type(field.type === 'number'
             ? InputType.Number
             : (field.secret === true ? InputType.Password : InputType.Normal))
@@ -210,19 +212,25 @@ struct AddGatewayPage {
   }
 
   build() {
-    Column({ space: 14 }) {
-      Row() {
-        Text('←').fontSize(24).width(44).onClick(() => router.back())
-        Text('添加网关 / 协议设备').fontSize(18).fontWeight(FontWeight.Medium).layoutWeight(1)
-        Text('').width(44)
+    Column() {
+      Row({ space: 10 }) {
+        Button('←').fontSize(16).width(38).height(38).padding(0)
+          .backgroundColor('#EEF3FF').fontColor(ACCENT)
+          .onClick(() => router.back())
+        Column({ space: 1 }) {
+          Text('添加网关 / 协议设备').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text('选择接入方式并填写连接配置').fontSize(10).fontColor('#7B8494')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
       }
-      .width('92%')
-      .margin({ top: 14 })
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 14, bottom: 10 })
 
       Scroll() {
         Column({ space: 12 }) {
-          Column({ space: 10 }) {
-            Text('接入方式').fontSize(13).fontColor('#5A6476').width('100%')
+          Column({ space: 12 }) {
+            Text('接入方式').fontSize(12).fontColor('#7B8494').width('100%')
             if (this.loadingDrivers) {
               Text('正在读取驱动目录…').fontSize(12).fontColor('#8A94A6').width('100%')
             } else {
@@ -239,26 +247,27 @@ struct AddGatewayPage {
             }
 
             if (this.currentDescription().length > 0) {
-              Text(this.currentDescription()).fontSize(11).fontColor('#8A94A6').width('100%')
+              Text(this.currentDescription()).fontSize(11).fontColor('#7B8494').width('100%')
+                .padding(10).backgroundColor('#F7F9FD').borderRadius(10)
             }
 
             if (this.selectedDriver === 'lan') {
               Row({ space: 8 }) {
-                Button('添加网关').fontSize(13).height(36).layoutWeight(1)
-                  .backgroundColor(this.addMode === 'gateway' ? '#4C7DF0' : '#E8EEFC')
-                  .fontColor(this.addMode === 'gateway' ? '#FFFFFF' : '#4C7DF0')
+                Button('添加网关').fontSize(12).height(36).layoutWeight(1)
+                  .backgroundColor(this.addMode === 'gateway' ? ACCENT : '#EEF3FF')
+                  .fontColor(this.addMode === 'gateway' ? '#FFFFFF' : ACCENT)
                   .onClick(() => (this.addMode = 'gateway'))
-                Button('添加设备').fontSize(13).height(36).layoutWeight(1)
-                  .backgroundColor(this.addMode === 'device' ? '#4C7DF0' : '#E8EEFC')
-                  .fontColor(this.addMode === 'device' ? '#FFFFFF' : '#4C7DF0')
+                Button('添加设备').fontSize(12).height(36).layoutWeight(1)
+                  .backgroundColor(this.addMode === 'device' ? ACCENT : '#EEF3FF')
+                  .fontColor(this.addMode === 'device' ? '#FFFFFF' : ACCENT)
                   .onClick(() => (this.addMode = 'device'))
               }
               .width('100%')
 
               Text(this.addMode === 'gateway' ? '网关地址' : '设备地址')
-                .fontSize(13).fontColor('#5A6476').width('100%')
+                .fontSize(12).fontColor('#7B8494').width('100%')
               TextInput({ text: this.endpoint, placeholder: 'http://127.0.0.1:9100' })
-                .width('100%')
+                .width('100%').height(44)
                 .onChange((v: string) => (this.endpoint = v))
             } else {
               ForEach(this.currentSchema(), (field: GatewayDriverConfigField) => {
@@ -266,15 +275,15 @@ struct AddGatewayPage {
               }, (field: GatewayDriverConfigField) => field.key)
             }
 
-            Text('名称（可选）').fontSize(13).fontColor('#5A6476').width('100%')
+            Text('名称（可选）').fontSize(12).fontColor('#7B8494').width('100%')
             TextInput({ text: this.gatewayName, placeholder: '例如：客厅空调 / 客厅模拟网关' })
-              .width('100%')
+              .width('100%').height(44)
               .onChange((v: string) => (this.gatewayName = v))
 
             Button(this.connectLabel())
               .width('100%')
               .height(44)
-              .backgroundColor('#4C7DF0')
+              .backgroundColor(ACCENT)
               .enabled(!this.busy && !this.loadingDrivers)
               .onClick(() => this.connect())
           }
@@ -283,31 +292,33 @@ struct AddGatewayPage {
           .backgroundColor('#FFFFFF')
           .borderRadius(16)
 
-          Column({ space: 6 }) {
-            Text('说明').fontSize(13).fontWeight(FontWeight.Medium).fontColor('#1F2937').width('100%')
-            Text('• 一键启动脚本已自动接入本机局域网模拟器，通常无需再添加').fontSize(12).fontColor('#8A94A6').width('100%')
-            Text('• 协议库驱动由中心网关按需启动 Python 协议进程，只调用厂商协议库，不运行 HA Core').fontSize(12).fontColor('#8A94A6').width('100%')
-            Text('• 格力驱动需先安装协议库：python -m pip install -r gateway/drivers/python/requirements.txt').fontSize(12).fontColor('#8A94A6').width('100%')
-            Text('• 无真实设备时可选“演示协议”，验证协议库 → 中心网关 → App 完整链路').fontSize(12).fontColor('#8A94A6').width('100%')
-            Text('• 所有协议设备进入统一 Registry，仍由管理员分配 ACL、房间和自动化').fontSize(12).fontColor('#8A94A6').width('100%')
+          Column({ space: 8 }) {
+            Text('说明').fontSize(13).fontWeight(FontWeight.Bold).fontColor('#1F2937').width('100%')
+            Text('• 一键启动脚本已自动接入本机局域网模拟器、独立书房灯和格力协议模拟网关').fontSize(11).fontColor('#5A6476').width('100%')
+            Text('• 协议库驱动由中心网关按需启动 Python 协议进程，只调用厂商协议库，不运行 HA Core').fontSize(11).fontColor('#5A6476').width('100%')
+            Text('• 格力驱动依赖：python -m pip install -r gateway/drivers/python/requirements.txt').fontSize(11).fontColor('#5A6476').width('100%')
+            Text('• 无真实设备时可选“演示协议”，验证协议库 → 中心网关 → App 完整链路').fontSize(11).fontColor('#5A6476').width('100%')
+            Text('• 所有协议设备进入统一 Registry，仍由管理员分配 ACL、房间和自动化').fontSize(11).fontColor('#5A6476').width('100%')
           }
           .width('100%')
           .padding(16)
-          .backgroundColor('#E8EEFC')
+          .backgroundColor('#EEF3FF')
           .borderRadius(16)
 
           if (this.status.length > 0) {
             Text(this.status).fontSize(12).fontColor('#5A6476').width('100%')
+              .padding(12).backgroundColor('#FFFFFF').borderRadius(12)
           }
         }
-        .width('92%')
-        .padding({ bottom: 24 })
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 24 })
       }
       .layoutWeight(1)
+      .width('100%')
       .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F3F5F9')
+    .backgroundColor('#F4F6FB')
   }
 }

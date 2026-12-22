@@ -8,6 +8,8 @@ import { gateway } from '../net/GatewayClient';
 import { CapabilityDescriptor, DeviceRecord, DeviceListResult, StateMap } from '../model/Types';
 import { promptAction } from '@kit.ArkUI';
 
+const ACCENT: string = '#4C7DF0';
+
 interface MotionSettings {
   enabled: boolean;
 }
@@ -137,54 +139,93 @@ struct LightingPage {
   }
 
   build() {
-    Column({ space: 12 }) {
-      Text('照明中心').fontSize(22).fontWeight(FontWeight.Bold).width('92%').margin({ top: 16 })
+    Column() {
+      Row() {
+        Column({ space: 2 }) {
+          Text('照明中心').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+          Text(`${this.lights.length} 盏灯 · ${this.lights.filter((d: DeviceRecord): boolean => d.online).length} 盏在线`)
+            .fontSize(11).fontColor('#7B8494')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 10 })
+
       if (!this.connected) {
-        Text('网关连接已断开').fontSize(12).fontColor('#B42318').width('92%')
+        Text('网关连接已断开，正在尝试恢复')
+          .fontSize(12).fontColor('#B42318').width('100%').textAlign(TextAlign.Center)
+          .padding({ top: 8, bottom: 8 }).backgroundColor('#FEE4E2')
       }
-      if (this.motionSettings && this.connected) {
-        Row() {
-          Text(this.motionSettings.enabled ? '人体感应联动已启用' : '人体感应联动已停用').fontSize(13)
-          Blank()
-          if (gateway.isAdmin) {
-            Button(this.savingMotion ? '保存中…' : this.motionSettings.enabled ? '停用' : '启用')
-              .enabled(!this.savingMotion).onClick(() => this.toggleMotion())
+
+      Scroll() {
+        Column({ space: 12 }) {
+          if (this.motionSettings && this.connected) {
+            Row() {
+              Column({ space: 2 }) {
+                Text('人体感应联动').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#1F2937')
+                Text(this.motionSettings.enabled ? '已启用 · 有人且光线暗时自动亮灯' : '已停用')
+                  .fontSize(11).fontColor('#7B8494')
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              if (gateway.isAdmin) {
+                Button(this.savingMotion ? '保存中…' : this.motionSettings.enabled ? '停用' : '启用')
+                  .fontSize(12).height(32).padding({ left: 12, right: 12 })
+                  .backgroundColor(this.motionSettings.enabled ? '#FEE4E2' : '#EEF3FF')
+                  .fontColor(this.motionSettings.enabled ? '#B42318' : ACCENT)
+                  .enabled(!this.savingMotion)
+                  .onClick(() => this.toggleMotion())
+              }
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor(Color.White)
+            .borderRadius(14)
           }
-        }.width('92%')
-      }
 
-      if (this.lights.length > 0 && !this.lights.some((d: DeviceRecord): boolean => this.hasAnyControl(d))) {
-        Text('权限不足：管理员未授予这些灯的控制权限')
-          .fontSize(12).fontColor('#B42318').width('92%')
-          .padding(12).backgroundColor('#FEE4E2').borderRadius(10)
-      }
+          if (this.lights.length > 0 && !this.lights.some((d: DeviceRecord): boolean => this.hasAnyControl(d))) {
+            Text('权限不足：管理员未授予这些灯的控制权限')
+              .fontSize(12).fontColor('#B42318').width('100%')
+              .padding(12).backgroundColor('#FEE4E2').borderRadius(12)
+          }
 
-      List({ space: 12 }) {
-        ForEach(this.lights, (d: DeviceRecord) => {
-          ListItem() {
+          if (this.lights.length === 0) {
+            Text('管理员尚未开放灯具')
+              .fontSize(13).fontColor('#8A94A6').width('100%')
+              .textAlign(TextAlign.Center).margin({ top: 40 })
+          }
+
+          ForEach(this.lights, (d: DeviceRecord) => {
             Column({ space: 10 }) {
               Row() {
-                Column({ space: 2 }) {
-                  Text(d.name).fontSize(16).fontWeight(FontWeight.Medium)
-                  Text(`${d.areaId ?? '未分配'} · ${this.connected && d.online ? '在线' : '离线'}`)
-                    .fontSize(11).fontColor(this.connected && d.online ? '#4CAF50' : '#999')
-                  if (this.connected && d.online && this.states[d.id]?.switch !== undefined) {
-                    Text(this.states[d.id]?.switch === true ? '已开启' : '已关闭').fontSize(12)
+                Column({ space: 3 }) {
+                  Row({ space: 6 }) {
+                    Text('●').fontSize(8).fontColor(this.connected && d.online ? '#1D9A6C' : '#C3C9D4')
+                    Text(d.name).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#1F2937')
                   }
+                  Text(`${d.areaId ?? '未分配'} · ${this.connected && d.online ? '在线' : '离线'}${this.connected && d.online && this.states[d.id]?.switch !== undefined
+                    ? (this.states[d.id]?.switch === true ? ' · 已开启' : ' · 已关闭') : ''}`)
+                    .fontSize(11).fontColor('#7B8494')
                 }.alignItems(HorizontalAlign.Start)
-                Blank()
+                .layoutWeight(1)
                 if (this.allowed(d, 'switch')) {
                   Button(this.pendingSwitch === d.id ? '执行中…' : this.states[d.id]?.switch === true ? '关灯' : '开灯')
+                    .fontSize(12).height(34).padding({ left: 14, right: 14 })
+                    .backgroundColor(this.states[d.id]?.switch === true ? '#EEF3FF' : ACCENT)
+                    .fontColor(this.states[d.id]?.switch === true ? ACCENT : '#FFFFFF')
                     .enabled(this.connected && d.online && !this.pendingSwitch && this.states[d.id]?.switch !== undefined)
                     .onClick(() => this.toggle(d.id))
                 } else {
-                  Text('权限不足：开关未开放').fontSize(11).fontColor('#B42318')
+                  Text('开关未开放').fontSize(10).fontColor('#B42318')
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .backgroundColor('#FEE4E2').borderRadius(8)
                 }
               }.width('100%')
 
               if (this.allowed(d, 'brightness')) {
                 Row({ space: 8 }) {
-                  Text('亮度').fontSize(12).fontColor('#666').width(32)
+                  Text('亮度').fontSize(12).fontColor('#7B8494').width(32)
                   Slider({
                     value: (this.dragging[d.id] ?? (this.states[d.id]?.brightness as number) ?? 100),
                     min: 1,
@@ -194,14 +235,16 @@ struct LightingPage {
                     .layoutWeight(1)
                     .enabled(this.connected && d.online)
                     .onChange((v: number, mode: SliderChangeMode) => {
-                      this.dragging[d.id] = v;
-                      // 松手（End）才下发终值，拖动过程不刷屏（FR-2.2）
+                      const next: Record<string, number> = {};
+                      for (const key of Object.keys(this.dragging)) next[key] = this.dragging[key];
+                      next[d.id] = v;
+                      this.dragging = next;
                       if (mode === SliderChangeMode.End) {
                         this.commitBrightness(d.id, v);
                       }
                     })
                   Text(`${Math.round(this.dragging[d.id] ?? (this.states[d.id]?.brightness as number) ?? 100)}%`)
-                    .fontSize(12).width(40).textAlign(TextAlign.End)
+                    .fontSize(12).width(40).textAlign(TextAlign.End).fontColor('#1F2937')
                 }.width('100%')
               } else {
                 Text('权限不足：亮度控制未开放').fontSize(11).fontColor('#B42318')
@@ -209,7 +252,7 @@ struct LightingPage {
 
               if (this.allowed(d, 'color_temp')) {
                 Row({ space: 8 }) {
-                  Text('色温').fontSize(12).fontColor('#666').width(32)
+                  Text('色温').fontSize(12).fontColor('#7B8494').width(32)
                   Slider({
                     value: (this.states[d.id]?.color_temp as number) ?? 4000,
                     min: 2700,
@@ -222,46 +265,53 @@ struct LightingPage {
                       if (mode === SliderChangeMode.End) this.commitColorTemp(d.id, v);
                     })
                   Text(`${Math.round((this.states[d.id]?.color_temp as number) ?? 4000)}K`)
-                    .fontSize(11).width(52).textAlign(TextAlign.End)
+                    .fontSize(11).width(52).textAlign(TextAlign.End).fontColor('#1F2937')
                 }.width('100%')
               }
 
               if (this.allowed(d, 'effect')) {
-                Row({ space: 6 }) {
-                  Text('模式').fontSize(12).fontColor('#666').width(32)
-                  ForEach(this.capOf(d, 'effect')?.enumValues ?? [], (v: string) => {
-                    Text(v)
-                      .fontSize(11)
-                      .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-                      .borderRadius(10)
-                      .backgroundColor(this.states[d.id]?.effect === v ? '#4C7DF0' : '#E8EEFC')
-                      .fontColor(this.states[d.id]?.effect === v ? '#FFFFFF' : '#4C7DF0')
-                      .enabled(this.connected && d.online)
-                      .onClick(() => this.setEffect(d.id, v))
-                  }, (v: string) => v)
+                Column({ space: 2 }) {
+                  Text('模式').fontSize(12).fontColor('#7B8494').width('100%')
+                  Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+                    ForEach(this.capOf(d, 'effect')?.enumValues ?? [], (v: string) => {
+                      Text(v)
+                        .fontSize(11)
+                        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                        .borderRadius(10)
+                        .backgroundColor(this.states[d.id]?.effect === v ? ACCENT : '#EEF3FF')
+                        .fontColor(this.states[d.id]?.effect === v ? '#FFFFFF' : ACCENT)
+                        .margin({ right: 6, bottom: 6 })
+                        .enabled(this.connected && d.online)
+                        .onClick(() => this.setEffect(d.id, v))
+                    }, (v: string) => v)
+                  }.width('100%')
                 }.width('100%')
               }
 
               if (this.allowed(d, 'night_mode')) {
                 Row() {
-                  Text('夜灯模式').fontSize(12).fontColor('#666').layoutWeight(1)
+                  Text('夜灯模式').fontSize(12).fontColor('#7B8494').layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: this.states[d.id]?.night_mode === true })
                     .enabled(this.connected && d.online)
                     .onChange(() => this.toggleNight(d.id))
                 }.width('100%')
               }
             }
-            .padding(14)
+            .width('100%')
+            .padding(16)
             .backgroundColor(Color.White)
-            .borderRadius(12)
-          }
-        })
+            .borderRadius(16)
+          }, (d: DeviceRecord) => `${d.id}:${d.online ? 1 : 0}:${this.states[d.id]?.switch === true ? 1 : 0}:${this.states[d.id]?.brightness ?? ''}:${this.states[d.id]?.effect ?? ''}`)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 24 })
       }
       .layoutWeight(1)
-      .width('92%')
+      .width('100%')
+      .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F5F6F8')
+    .backgroundColor('#F4F6FB')
   }
 }

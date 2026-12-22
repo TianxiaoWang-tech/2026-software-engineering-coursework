@@ -192,14 +192,15 @@ struct AdminDeviceDetailPage {
         Toggle({ type: ToggleType.Switch, isOn: Boolean(this.stateValueOf(cap)) })
           .onChange((isOn: boolean) => this.applySetting(cap, isOn))
       } else if (cap.valueType === 'enum') {
-        Row({ space: 8 }) {
+        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
           ForEach(cap.enumValues ?? [], (v: string) => {
             Text(v)
               .fontSize(12)
               .fontColor(this.stateValueOf(cap) === v ? '#FFFFFF' : ACCENT)
-              .backgroundColor(this.stateValueOf(cap) === v ? ACCENT : '#E8EEFC')
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .borderRadius(10)
+              .backgroundColor(this.stateValueOf(cap) === v ? ACCENT : '#EEF3FF')
+              .padding({ left: 11, right: 11, top: 7, bottom: 7 })
+              .borderRadius(11)
+              .margin({ right: 8, bottom: 8 })
               .onClick(() => this.applySetting(cap, v))
           }, (v: string) => v)
         }
@@ -213,7 +214,9 @@ struct AdminDeviceDetailPage {
         })
           .width('100%')
           .trackThickness(5)
-          .onChange((value: number) => this.applySetting(cap, value))
+          .onChange((value: number, mode: SliderChangeMode) => {
+            if (mode === SliderChangeMode.End) this.applySetting(cap, value);
+          })
       }
     }
     .width('100%')
@@ -235,39 +238,46 @@ struct AdminDeviceDetailPage {
 
   build() {
     Column() {
-      Row() {
-        Text('←').fontSize(24).width(44).onClick(() => router.back())
-        Text(this.device.name.length > 0 ? this.device.name : '设备详情')
-          .fontSize(18).fontWeight(FontWeight.Medium).layoutWeight(1)
-        Text(this.device.online ? '在线' : '离线')
-          .fontSize(11).fontColor(this.device.online ? '#1D9A6C' : '#B0B7C3').width(44)
+      Row({ space: 10 }) {
+        Button('←').fontSize(16).width(38).height(38).padding(0)
+          .backgroundColor('#EEF3FF').fontColor(ACCENT)
+          .onClick(() => router.back())
+        Column({ space: 1 }) {
+          Text(this.device.name.length > 0 ? this.device.name : '设备详情')
+            .fontSize(18).fontWeight(FontWeight.Bold).fontColor('#1F2937')
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.device.online ? '设备在线' : '设备离线')
+            .fontSize(10).fontColor(this.device.online ? '#1D9A6C' : '#9AA3B2')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
       }
-      .width('92%')
-      .margin({ top: 14, bottom: 10 })
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 14, bottom: 10 })
 
       Scroll() {
         Column({ space: 12 }) {
           Column({ space: 8 }) {
-            Text('设备名称').fontSize(12).fontColor('#8A94A6').width('100%')
+            Text('设备名称').fontSize(12).fontColor('#7B8494').width('100%')
             Row({ space: 8 }) {
               TextInput({ text: this.editName, placeholder: '设备名称' })
-                .layoutWeight(1)
+                .layoutWeight(1).height(42)
                 .onChange((v: string) => (this.editName = v))
-              Button('保存').fontSize(13).height(36).backgroundColor(ACCENT)
+              Button('保存').fontSize(13).height(42).padding({ left: 16, right: 16 }).backgroundColor(ACCENT)
                 .onClick(() => this.saveName())
             }
             .width('100%')
             Text(`${this.device.brand ?? ''} ${this.device.model ?? ''} · ${this.device.protocol}`)
-              .fontSize(11).fontColor('#8A94A6').width('100%')
+              .fontSize(11).fontColor('#9AA3B2').width('100%')
           }
           .width('100%').padding(16).backgroundColor(CARD).borderRadius(16)
 
           Column() {
-            Text('设备信息').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
+            Text('设备信息').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937')
               .width('100%').margin({ bottom: 4 })
             ForEach(this.infoCapabilities(), (cap: CapabilityDescriptor) => {
               this.infoRow(cap)
-              Divider().color('#F0F2F5')
+              Divider().color('#EEF1F6')
             }, (cap: CapabilityDescriptor) => cap.kind)
           }
           .width('100%').padding(16).backgroundColor(CARD).borderRadius(16)
@@ -275,16 +285,16 @@ struct AdminDeviceDetailPage {
           if (this.settingCapabilities().length > 0) {
             Column() {
               Row() {
-                Text('设备设置').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937').layoutWeight(1)
+                Text('设备设置').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937').layoutWeight(1)
                 Button(this.showSettings ? '收起' : '展开')
-                  .fontSize(12).height(30).backgroundColor('#E8EEFC').fontColor(ACCENT)
+                  .fontSize(12).height(32).backgroundColor('#EEF3FF').fontColor(ACCENT)
                   .onClick(() => (this.showSettings = !this.showSettings))
               }
               .width('100%')
               if (this.showSettings) {
                 ForEach(this.settingCapabilities(), (cap: CapabilityDescriptor) => {
                   this.settingRow(cap)
-                  Divider().color('#F0F2F5')
+                  Divider().color('#EEF1F6')
                 }, (cap: CapabilityDescriptor) => cap.kind)
               }
             }
@@ -293,25 +303,25 @@ struct AdminDeviceDetailPage {
 
           Column() {
             Row() {
-              Text('普通用户可见').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937').layoutWeight(1)
+              Text('普通用户可见').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937').layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.aclVisible })
                 .enabled(this.aclLoaded)
                 .onChange((isOn: boolean) => this.saveAcl(isOn, this.aclControls))
             }
             .width('100%')
-            Text('关闭后普通用户看不到这台设备').fontSize(11).fontColor('#8A94A6').width('100%')
+            Text('关闭后普通用户看不到这台设备').fontSize(11).fontColor('#9AA3B2').width('100%')
               .margin({ top: 4, bottom: 10 })
 
             if (this.aclVisible) {
-              Text('普通用户可控制的能力').fontSize(12).fontColor('#8A94A6').width('100%')
+              Text('普通用户可控制的能力').fontSize(12).fontColor('#7B8494').width('100%')
                 .margin({ bottom: 4 })
               ForEach(this.controlCapabilities(), (cap: CapabilityDescriptor) => {
                 this.controlAclRow(cap)
               }, (cap: CapabilityDescriptor) => cap.kind)
             }
             Button('恢复默认权限')
-              .width('100%').height(36).margin({ top: 10 })
-              .backgroundColor('#E8EEFC').fontColor(ACCENT).fontSize(13)
+              .width('100%').height(40).margin({ top: 10 })
+              .backgroundColor('#EEF3FF').fontColor(ACCENT).fontSize(13)
               .enabled(this.aclLoaded)
               .onClick(() => this.resetAcl())
           }
@@ -322,10 +332,11 @@ struct AdminDeviceDetailPage {
             .enabled(!this.busy)
             .onClick(() => this.removeDevice())
         }
-        .width('92%')
-        .padding({ bottom: 24 })
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 24 })
       }
       .layoutWeight(1)
+      .width('100%')
       .scrollBar(BarState.Off)
     }
     .width('100%').height('100%').backgroundColor(BG)
