@@ -101,6 +101,7 @@ export struct AdminProfileTab {
           Text(g.name).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
           Text(`${g.endpoint} · ${g.deviceCount} 台设备 · ${g.online ? '在线' : '离线'}`)
             .fontSize(11).fontColor('#8A94A6')
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -139,16 +140,16 @@ export struct AdminProfileTab {
           .width('100%').padding(16).backgroundColor(CARD).borderRadius(16)
 
           Column() {
-            Text('局域网网关').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937').width('100%')
+            Text('网关 / 协议接入').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937').width('100%')
               .margin({ bottom: 8 })
             if (this.gateways.length === 0) {
-              Text('还没有接入网关').fontSize(12).fontColor('#8A94A6').width('100%')
+              Text('还没有接入网关或协议设备').fontSize(12).fontColor('#8A94A6').width('100%')
             } else {
               ForEach(this.gateways, (g: GatewayRecord) => {
                 this.gatewayCard(g)
               }, (g: GatewayRecord) => g.id)
             }
-            Button('+ 添加网关').fontSize(12).height(36).backgroundColor('#E8EEFC').fontColor(ACCENT)
+            Button('+ 添加网关 / 协议设备').fontSize(12).height(36).backgroundColor('#E8EEFC').fontColor(ACCENT)
               .margin({ top: 8 })
               .onClick(() => router.pushUrl({ url: 'pages/AddGatewayPage' }))
           }

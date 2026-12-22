@@ -20,6 +20,7 @@ import {
   UserSummary,
   DeviceListResult,
   GatewayRecord,
+  GatewayDriverManifest,
   GatewayAddParams,
   GatewayIdParams,
   GatewayDeviceList,
@@ -350,8 +351,25 @@ export class GatewayClient {
     return res.ok && res.data ? res.data['gateways'] : [];
   }
 
-  async addGateway(endpoint: string, name: string, expectedKind: string = 'gateway'): Promise<GatewayRecord | undefined> {
-    const params: GatewayAddParams = { endpoint: endpoint, name: name, expectedKind: expectedKind };
+  async listGatewayDrivers(): Promise<GatewayDriverManifest[]> {
+    const res = await this.request<Record<string, GatewayDriverManifest[]>>('gateway.drivers');
+    return res.ok && res.data ? res.data['drivers'] : [];
+  }
+
+  async addGateway(
+    endpoint: string,
+    name: string,
+    expectedKind: string,
+    type: string,
+    config: Record<string, string | number | boolean>,
+  ): Promise<GatewayRecord | undefined> {
+    const params: GatewayAddParams = {
+      endpoint: endpoint,
+      name: name,
+      expectedKind: expectedKind,
+      type: type,
+      config: config,
+    };
     const res = await this.request<Record<string, GatewayRecord>>('gateway.add', params);
     if (!res.ok) throw new Error(res.message ?? '接入失败');
     return res.data ? res.data['gateway'] : undefined;

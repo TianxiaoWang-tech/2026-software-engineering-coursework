@@ -154,7 +154,7 @@ struct AdminHomePage {
       if (this.devices.length === 0) {
         Column({ space: 8 }) {
           Text('还没有设备').fontSize(16).fontColor('#5A6476')
-          Text('点击右上角“+ 添加”连接局域网网关或设备').fontSize(12).fontColor('#8A94A6')
+          Text('点击右上角“+ 添加”连接局域网网关或厂商协议设备').fontSize(12).fontColor('#8A94A6')
         }
         .layoutWeight(1)
         .justifyContent(FlexAlign.Center)

@@ -291,7 +291,7 @@ devices=4 online=4
 
 ## 4. 仍待后续
 
-- HA WebSocket 驱动（设计见 `docs/10-ha-integration.md`）。
+- 更多厂商协议库适配器（Midea / Yeelight / Miio / Kasa 等，设计见 `docs/10-ha-integration.md`）。
 - 按成员粒度的 ACL 覆盖（当前设备/场景是角色级 ACL，自动化已支持逐条 ACL）。
 - 设备删除后的“回收站/隐藏设备”列表，避免只能靠重新添加恢复。
 - 真实厂商设备联调与真机签名。

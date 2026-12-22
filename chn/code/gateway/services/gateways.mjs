@@ -1,20 +1,29 @@
 /**
  * gateway/services/gateways.mjs
- * 管理员网关管理：局域网网关/设备的添加、刷新、删除。
+ * 管理员网关管理：按驱动类型添加、刷新、选择设备、删除。
  *
- * 一个 GatewayRecord 对应一个南向驱动实例（当前是 LanDriver）。
- * 网关下的设备仍然进入统一 Registry，因此控制/自动化不需要知道来源。
+ * 一个 GatewayRecord 对应一个南向驱动实例（LAN 驱动、协议库驱动等）。
+ * 网关下的设备统一进入 Registry，控制/自动化/ACL 不需要知道品牌或协议。
  */
 
 import { AppError, ErrorCode } from '../core/errors.mjs';
-import { LanDriver } from '../drivers/lan/driver.mjs';
 import { randomId } from '../security/crypto.mjs';
 
 export class GatewayService {
-  constructor({ registry, devices, bus, logger = null, now = () => Date.now(), isRemoved = null, clearRemoved = null }) {
+  constructor({
+    registry,
+    devices,
+    bus,
+    driverCatalog,
+    logger = null,
+    now = () => Date.now(),
+    isRemoved = null,
+    clearRemoved = null,
+  }) {
     this.registry = registry;
     this.devices = devices;
     this.bus = bus;
+    this.driverCatalog = driverCatalog;
     this.logger = logger;
     this.now = now;
     this.isRemoved = isRemoved ?? (() => false);
@@ -37,15 +46,38 @@ export class GatewayService {
   }
 
   /**
-   * 添加一个局域网网关/设备。
-   * @param {{ endpoint: string, name?: string }} input
+   * 添加一个南向网关/协议接入实例。
+   * 兼容旧调用：{ endpoint } 默认走 lan 驱动；
+   * 新调用：{ type: 'gree', config: { host: '...' }, name: '...' }。
+   * @param {{ endpoint?: string, name?: string, type?: string, driver?: string,
+   *           config?: object, restoreRemoved?: boolean, expectedKind?: string | null,
+   *           selectedDeviceIds?: string[] | null }} input
    */
-  async add({ endpoint, name, restoreRemoved = false, expectedKind = null, selectedDeviceIds = null } = {}) {
-    if (!endpoint) throw new AppError('endpoint is required', { code: ErrorCode.BAD_PARAMS });
-    const driver = new LanDriver({
-      endpoint,
-      name: name ?? '局域网网关',
-      logger: this.logger?.child?.('lan') ?? this.logger,
+  async add({
+    endpoint,
+    name,
+    type = null,
+    driver: driverAlias = null,
+    config = null,
+    restoreRemoved = false,
+    expectedKind = null,
+    selectedDeviceIds = null,
+  } = {}) {
+    if (!this.driverCatalog) {
+      throw new AppError('驱动目录未初始化', { code: ErrorCode.INTERNAL });
+    }
+    const driverType = type || driverAlias || 'lan';
+    const inputConfig = { ...(config && typeof config === 'object' ? config : {}) };
+    if (endpoint !== undefined && endpoint !== null && endpoint !== '') inputConfig.endpoint = endpoint;
+    if (driverType === 'lan' && inputConfig.endpoint === undefined) {
+      throw new AppError('endpoint is required', { code: ErrorCode.BAD_PARAMS });
+    }
+
+    const driver = this.driverCatalog.create({
+      type: driverType,
+      config: inputConfig,
+      name,
+      logger: this.logger,
       now: this.now,
     });
 
@@ -70,14 +102,23 @@ export class GatewayService {
 
     this.devices.registerDriver(driver);
     const ctx = this.devices.contextFor(driver.id);
-    await driver.start(ctx);
+    try {
+      await driver.start(ctx);
+    } catch (err) {
+      await driver.stop?.().catch?.(() => {});
+      this.devices.unregisterDriver(driver.id);
+      throw err;
+    }
 
     let descriptors;
     try {
       descriptors = await driver.discover();
     } catch (err) {
-      await driver.stop();
+      await driver.stop?.().catch?.(() => {});
       this.devices.unregisterDriver(driver.id);
+      if (err instanceof AppError) {
+        throw new AppError(`连接网关失败: ${err.message}`, { code: err.code, reason: err.reason });
+      }
       throw new AppError(`连接网关失败: ${err.message}`, { code: ErrorCode.OFFLINE, reason: 'offline' });
     }
 
@@ -127,9 +168,12 @@ export class GatewayService {
     const gateway = {
       id: driver.id,
       manifestId: driver.manifest?.id ?? null,
-      name: name ?? driver.manifest?.name ?? driver.name,
-      endpoint: driver.endpoint,
-      type: 'lan',
+      name: name || driver.manifest?.name || driver.name || driverType,
+      endpoint: driver.endpoint ?? inputConfig.endpoint ?? `${driverType}://default`,
+      type: driverType,
+      protocol: driver.manifest?.protocol ?? driver.protocols?.[0] ?? driverType,
+      kind: driver.manifest?.kind ?? null,
+      config: driver.config ?? inputConfig,
       online: true,
       deviceIds: [],
       selectedDeviceIds: selected.slice(),
@@ -154,7 +198,7 @@ export class GatewayService {
     }
 
     this.gateways.set(gateway.id, gateway);
-    this.bus.emit('gateway_added', { gatewayId: gateway.id, endpoint: gateway.endpoint });
+    this.bus.emit('gateway_added', { gatewayId: gateway.id, endpoint: gateway.endpoint, type: gateway.type });
     this.logger?.info(`gateway added: ${gateway.id} (${gateway.deviceIds.length} devices)`);
     return this.toPublic(gateway);
   }
@@ -167,13 +211,14 @@ export class GatewayService {
       // 避免两个网关共享 deviceId，删除其中一个时误删另一个的设备。
       return existing.driver === descriptor.driver ? existing : null;
     }
-    const areaId = this.ensureArea(descriptor.vendorRef?.area);
-    const withArea = { ...descriptor, areaId };
+    const areaName = descriptor.vendorRef?.area ?? descriptor.area;
+    const areaId = this.ensureArea(areaName);
+    const withArea = areaId && !descriptor.areaId ? { ...descriptor, areaId } : descriptor;
     return this.devices.addDevice(withArea);
   }
 
   /**
-   * 重新拉取 manifest：新增设备接入，消失的设备移除。
+   * 重新拉取 manifest/设备清单：新增设备接入，消失的设备移除。
    */
   async refresh(gatewayId, { restoreRemoved = false } = {}) {
     const gateway = this.get(gatewayId);
@@ -324,6 +369,10 @@ export class GatewayService {
       name: gateway.name,
       endpoint: gateway.endpoint,
       type: gateway.type,
+      driver: gateway.type,
+      protocol: gateway.protocol ?? gateway.type,
+      kind: gateway.kind ?? null,
+      config: this.publicConfig(gateway),
       online: devices.some((d) => d.online),
       deviceIds: [...gateway.deviceIds],
       selectedDeviceIds: [...(gateway.selectedDeviceIds ?? gateway.deviceIds)],
@@ -333,11 +382,21 @@ export class GatewayService {
     };
   }
 
+  publicConfig(gateway) {
+    const entry = this.driverCatalog?.get?.(gateway.type);
+    const config = { ...(gateway.config ?? {}) };
+    for (const field of entry?.configSchema ?? []) {
+      if (field.secret && config[field.key]) config[field.key] = '******';
+    }
+    return config;
+  }
+
   toJSON() {
     return [...this.gateways.values()].map((g) => ({
       name: g.name,
       endpoint: g.endpoint,
       type: g.type,
+      config: { ...(g.config ?? {}) },
       selectedDeviceIds: [...(g.selectedDeviceIds ?? [])],
     }));
   }

@@ -27,8 +27,10 @@ export type CapabilityKind =
   | 'humidity'          // %RH，只读
   | 'hvac_mode'         // cool | heat | fan | dry | auto
   | 'target_temp'       // 16–30 ℃
-  | 'fan_speed'         // auto | low | medium | high
+  | 'fan_speed'         // auto | low | medium_low | medium | medium_high | high
   | 'swing'             // 摆风开关
+  | 'eco_mode'          // 节能模式（可选）
+  | 'sleep_mode'        // 睡眠模式（可选）
   // 门禁
   | 'lock'              // 开锁指令（写）
   | 'lock_state'        // locked | unlocked，只读
@@ -56,8 +58,8 @@ export interface CapabilityDescriptor {
 /* 设备与实体                                                          */
 /* ------------------------------------------------------------------ */
 
-export type DeviceCategory = 'light' | 'ac' | 'sensor' | 'lock';
-export type DeviceProtocol = 'mqtt' | 'http' | 'modbus' | 'ir' | 'sim';
+export type DeviceCategory = 'light' | 'ac' | 'sensor' | 'lock' | 'switch' | 'cover';
+export type DeviceProtocol = 'mqtt' | 'http' | 'modbus' | 'ir' | 'sim' | 'lan';
 
 export interface DeviceDescriptor {
   id: DeviceId;

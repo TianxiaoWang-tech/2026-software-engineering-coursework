@@ -14,7 +14,8 @@ const MODE_LABEL: Map<string, string> = new Map<string, string>([
   ['cool', '制冷'], ['heat', '制热'], ['dry', '除湿'], ['fan', '送风'], ['auto', '自动'],
 ]);
 const FAN_LABEL: Map<string, string> = new Map<string, string>([
-  ['auto', '自动'], ['low', '低'], ['medium', '中'], ['high', '高'],
+  ['auto', '自动'], ['low', '低'], ['medium_low', '中低'], ['medium', '中'],
+  ['medium_high', '中高'], ['high', '高'],
 ]);
 
 @Entry
@@ -164,12 +165,14 @@ struct ClimatePage {
             Row({ space: 12 }) {
               Button('−').width(44).height(36).onClick(() => {
                 const cur = (this.states[this.selected]?.target_temp as number) ?? 26;
-                this.apply('target_temp', Math.max(16, cur - 1));
+                const minTemp = this.profiles[this.selected]?.minTemp ?? 16;
+                this.apply('target_temp', Math.max(minTemp, cur - 1));
               })
               Text(`${this.states[this.selected]?.target_temp ?? '--'}℃`).fontSize(26).fontWeight(FontWeight.Bold)
               Button('+').width(44).height(36).onClick(() => {
                 const cur = (this.states[this.selected]?.target_temp as number) ?? 26;
-                this.apply('target_temp', Math.min(30, cur + 1));
+                const maxTemp = this.profiles[this.selected]?.maxTemp ?? 30;
+                this.apply('target_temp', Math.min(maxTemp, cur + 1));
               })
               Blank()
               Text(`范围 ${this.profiles[this.selected]?.minTemp ?? 16}–${this.profiles[this.selected]?.maxTemp ?? 30}℃`)

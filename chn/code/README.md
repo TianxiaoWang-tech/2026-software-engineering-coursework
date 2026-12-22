@@ -1,6 +1,6 @@
 # 基于 OpenHarmony 操作系统的家居设备控制系统
 
-> 2026-12 更新：已加入管理员/普通用户双角色、设备管理、动态能力/设置、ACL、成员管理、自动化、局域网模拟器和网关侧持久化。
+> 2026-12 更新：已加入管理员/普通用户双角色、设备管理、动态能力/设置、ACL、成员管理、自动化、局域网模拟器、网关侧持久化，以及协议库 Driver（Python protocol-host，复用 greeclimate 等厂商协议库，不运行 HA Core）。
 > Windows 一键启动见 [START-WINDOWS.md](START-WINDOWS.md)。
 
 第十五届中国软件杯大赛 A 组赛题 A9（出题企业：苏州未来网络研究院有限公司）
@@ -18,7 +18,7 @@ node scripts/demo.mjs
 # 2. 启动网关（含内置 MQTT Broker 与仿真家庭）
 node gateway/main.mjs --broker --mqtt
 
-# 3. 跑全部测试（78 项）
+# 3. 跑全部测试（81 项）
 node scripts/test-all.mjs
 ```
 
@@ -70,6 +70,9 @@ node gateway/main.mjs --host 0.0.0.0 --port 8765 `
 │   ├── core/                      #   事件总线、状态机、能力目录、日志、错误
 │   ├── drivers/mqtt/              #   自研 MQTT 3.1.1（packet/client/broker/driver）
 │   ├── drivers/sim/               #   仿真驱动（与真机同 SPI）
+│   ├── drivers/catalog.mjs        #   驱动目录 / 接入配置 schema
+│   ├── drivers/protocol/          #   通用协议库 Driver（NDJSON RPC）
+│   ├── drivers/python/            #   薄 protocol-host + 格力/演示适配器
 │   ├── adapters/ac-{gree,midea,haier}/   # 三品牌适配器
 │   ├── services/                  #   统一控制、设备生命周期、API、WS 服务与客户端
 │   ├── security/                  #   AEAD、KEK/DEK 密钥库、X25519、账户、会话
@@ -82,7 +85,7 @@ node gateway/main.mjs --host 0.0.0.0 --port 8765 `
 │
 ├── simulators/                    # 设备仿真器（MQTT 灯/温湿度/空调）
 ├── scripts/                       # test-all.mjs、demo.mjs
-├── tests/                         # 78 项自动化用例
+├── tests/                         # 81 项自动化用例
 ├── docs/                          # 设计/手册/测试报告/PPT 大纲/视频脚本
 ├── prompts/                       # AI 提示词记录（A/B/C/D 各自独占）
 ├── 01~04 *.md                     # 需求与协作文档
@@ -144,7 +147,8 @@ node gateway/main.mjs --host 0.0.0.0 --port 8765 `
 | 项 | 状态 |
 |---|---|
 | 网关全链路（12 设备 / 3 品牌 / 4 中心） | ✅ 可运行 |
-| 自动化测试 | ✅ 78/78 |
+| 协议库 Driver | ✅ `gateway.drivers` + `ProtocolDriver` + Python protocol-host；已含格力（greeclimate）与演示协议，App 可按接入方式动态配置 |
+| 自动化测试 | ✅ 81/81 |
 | ArkTS 客户端 | ✅ 已编译成 HAP，并在官方模拟器（API 26）上跑通登录→四中心全链路 |
 | 普通用户端 | ✅ `MemberHomePage`：设备 / 自动化 / 我的，含权限说明与退出登录 |
 | 自动化详情 | ✅ `AdminAutomationDetailPage`：详情、修改触发方式/动作/启用状态/普通用户 ACL |

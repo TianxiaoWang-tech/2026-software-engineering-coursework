@@ -14,6 +14,8 @@ export type CapabilityKind =
   | 'target_temp'
   | 'fan_speed'
   | 'swing'
+  | 'eco_mode'
+  | 'sleep_mode'
   | 'lock'
   | 'lock_state'
   | 'door_state'
@@ -62,12 +64,38 @@ export interface GatewayRecord {
   name: string;
   endpoint: string;
   type: string;
+  driver?: string;
+  protocol?: string;
+  kind?: string;
+  config?: Record<string, string | number | boolean>;
   online: boolean;
   deviceIds: string[];
   selectedDeviceIds?: string[];
   deviceCount: number;
   onlineCount: number;
   createdAt: number;
+}
+
+export interface GatewayDriverConfigField {
+  key: string;
+  label?: string;
+  type: string;
+  required?: boolean;
+  default?: string | number | boolean;
+  placeholder?: string;
+  description?: string;
+  secret?: boolean;
+}
+
+export interface GatewayDriverManifest {
+  id: string;
+  label: string;
+  description: string;
+  protocol: string;
+  kind: string;
+  source: string;
+  library?: string;
+  configSchema: GatewayDriverConfigField[];
 }
 
 export interface GatewayDeviceOption {
@@ -228,6 +256,7 @@ export const BRAND_LABEL: Map<string, string> = new Map<string, string>([
   ['gree', '格力'],
   ['midea', '美的'],
   ['haier', '海尔'],
+  ['MockAir', '演示协议'],
 ]);
 
 /* ---------- 请求参数类型（ArkTS 要求显式声明，禁止裸对象字面量） ---------- */
@@ -261,9 +290,11 @@ export interface SceneRunParams {
 }
 
 export interface GatewayAddParams {
-  endpoint: string;
+  endpoint?: string;
   name?: string;
   expectedKind?: string;
+  type?: string;
+  config?: Record<string, string | number | boolean>;
 }
 
 export interface GatewayIdParams {

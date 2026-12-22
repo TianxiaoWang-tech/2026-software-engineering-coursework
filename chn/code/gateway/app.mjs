@@ -13,6 +13,7 @@ import { DeviceService } from './services/devices.mjs';
 import { GatewayService } from './services/gateways.mjs';
 import { SimDriver } from './drivers/sim/driver.mjs';
 import { MqttDriver } from './drivers/mqtt/driver.mjs';
+import { createDefaultDriverCatalog } from './drivers/catalog.mjs';
 import { GreeAdapter } from './adapters/ac-gree/adapter.mjs';
 import { MideaAdapter } from './adapters/ac-midea/adapter.mjs';
 import { HaierAdapter } from './adapters/ac-haier/adapter.mjs';
@@ -70,10 +71,16 @@ export class GatewayApp {
       bus: this.bus,
       logger: this.logger,
     });
+    this.driverCatalog = createDefaultDriverCatalog({
+      logger: this.logger,
+      now,
+      config: this.config,
+    });
     this.gateways = new GatewayService({
       registry: this.registry,
       devices: this.devices,
       bus: this.bus,
+      driverCatalog: this.driverCatalog,
       logger: this.logger,
       now,
       isRemoved: (deviceId) => this.removedDevices.has(deviceId),
@@ -127,6 +134,7 @@ export class GatewayApp {
     this.audit = [];
     this.keystore = null;
     this.started = false;
+    this.shuttingDown = false;
 
     // 这些事件都会改变需要落盘的状态；合并写入，避免频繁 IO。
     this.bus.on('acl_changed', () => this.schedulePersist());
@@ -227,6 +235,7 @@ export class GatewayApp {
   /** 启动：仿真驱动 + 可选 MQTT 驱动 + 业务引擎 */
   async start({ withMqtt = null } = {}) {
     if (this.started) return this;
+    this.shuttingDown = false;
 
     const saved = this.persistence?.load() ?? null;
     if (saved) {
@@ -275,13 +284,19 @@ export class GatewayApp {
     if (savedGateways) {
       for (const g of savedGateways) {
         try {
-          const restored = await this.gateways.add({ endpoint: g.endpoint, name: g.name });
+          const type = g.type || g.driver || 'lan';
+          const restored = await this.gateways.add({
+            type,
+            endpoint: g.endpoint,
+            name: g.name,
+            config: g.config ?? {},
+          });
           if (Array.isArray(g.selectedDeviceIds)) {
             const selection = await this.gateways.selectDevices(restored.id, g.selectedDeviceIds);
             for (const deviceId of selection.removedDeviceIds) this.permissions.forgetDevice(deviceId);
           }
         } catch (err) {
-          this.logger.warn(`restore LAN gateway failed ${g.endpoint}: ${err.message}`);
+          this.logger.warn(`restore gateway failed ${g.type ?? 'lan'} ${g.endpoint}: ${err.message}`);
         }
       }
     }
@@ -356,8 +371,10 @@ export class GatewayApp {
 
   async stop() {
     this.started = false;
-    // 先落盘再断开网关，避免把“运行中的设备列表”写成空配置。
+    // 先落盘再断开网关，避免把“运行中的设备列表”写成空配置；
+    // 关闭时删除网关产生的事件不应再覆盖最后一次落盘。
     this.persistNow();
+    this.shuttingDown = true;
     clearInterval(this.sweepTimer);
     if (this.readRepairTimer) clearInterval(this.readRepairTimer);
     this.readRepairTimer = null;
@@ -400,6 +417,7 @@ export class GatewayApp {
   }
 
   schedulePersist() {
+    if (this.shuttingDown) return;
     this.persistence?.schedule(() => this.persistData());
   }
 

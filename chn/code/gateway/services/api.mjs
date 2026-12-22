@@ -34,6 +34,7 @@ const ADMIN_ONLY = new Set([
   'device.acl.get',
   'device.acl.set',
   'device.acl.reset',
+  'gateway.drivers',
   'gateway.list',
   'gateway.add',
   'gateway.remove',
@@ -69,6 +70,7 @@ export class ApiService {
       'device.acl.get': this.deviceAclGet,
       'device.acl.set': this.deviceAclSet,
       'device.acl.reset': this.deviceAclReset,
+      'gateway.drivers': this.gatewayDrivers,
       'gateway.list': this.gatewayList,
       'gateway.add': this.gatewayAdd,
       'gateway.remove': this.gatewayRemove,
@@ -208,13 +210,29 @@ export class ApiService {
     return { states };
   }
 
+  async gatewayDrivers() {
+    return { drivers: this.app.driverCatalog?.list?.() ?? [] };
+  }
+
   async gatewayList() {
     return { gateways: this.app.gateways.list() };
   }
 
-  async gatewayAdd({ endpoint, name, expectedKind }, session) {
-    const gateway = await this.app.gateways.add({ endpoint, name, restoreRemoved: true, expectedKind });
-    this.app.recordAudit({ userId: session.userId, action: 'gateway.add', target: gateway.id, result: 'success' });
+  async gatewayAdd({ endpoint, name, expectedKind, type, driver, config }, session) {
+    const gateway = await this.app.gateways.add({
+      type: type ?? driver ?? 'lan',
+      endpoint,
+      name,
+      config,
+      restoreRemoved: true,
+      expectedKind: expectedKind || null,
+    });
+    this.app.recordAudit({
+      userId: session.userId,
+      action: 'gateway.add',
+      target: gateway.id,
+      result: 'success',
+    });
     return { gateway };
   }
 

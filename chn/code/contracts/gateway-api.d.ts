@@ -16,6 +16,7 @@ import type {
   CapabilityKind,
   CapabilityValue,
   DeviceId,
+  DeviceProtocol,
   DeviceRecord,
   EntityId,
   OperationResult,
@@ -66,6 +67,13 @@ export type RequestMethod =
   | 'automation.toggle'
   | 'automation.acl.set'
   | 'automation.run'
+  | 'gateway.drivers'
+  | 'gateway.list'
+  | 'gateway.add'
+  | 'gateway.remove'
+  | 'gateway.refresh'
+  | 'gateway.devices'
+  | 'gateway.selectDevices'
   | 'access.open'
   | 'access.logs'
   | 'ops.selfCheck';
@@ -149,6 +157,38 @@ export interface AreaListResult { areas: Area[] }
 
 export interface AutomationSaveParams { automation: Automation }
 export interface AutomationListResult { automations: Automation[] }
+
+export interface GatewayDriverConfigField {
+  key: string;
+  label?: string;
+  type: 'string' | 'number' | 'boolean' | 'password';
+  required?: boolean;
+  default?: string | number | boolean;
+  placeholder?: string;
+  description?: string;
+  secret?: boolean;
+}
+
+export interface GatewayDriverManifest {
+  id: string;
+  label: string;
+  description: string;
+  protocol: DeviceProtocol;
+  kind: string;
+  source: 'node' | 'python';
+  library?: string | null;
+  configSchema: GatewayDriverConfigField[];
+}
+
+export interface GatewayDriversResult { drivers: GatewayDriverManifest[] }
+
+export interface GatewayAddParams {
+  endpoint?: string;
+  name?: string;
+  expectedKind?: string;
+  type?: string;
+  config?: Record<string, string | number | boolean>;
+}
 
 export interface ClimateProfileParams { deviceId: DeviceId }
 export interface ClimateProfileResult {

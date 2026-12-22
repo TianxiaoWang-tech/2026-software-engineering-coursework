@@ -1,8 +1,12 @@
 # HA 代码复用与独立接入分析
 
-> 日期：2026-12-02  
-> 目标：评估能否直接复用 Home Assistant 源码连接厂商设备，而不是启动 HA 并调用它的 API  
-> 结论：**不能整体直接移植；可以按厂商提取协议逻辑，重写为独立 Node Driver**
+> 日期：2026-12-02（2026-12-22 更新最终方案）
+>
+> 目标：评估能否直接复用 Home Assistant 源码连接厂商设备，而不是启动 HA 并调用它的 API
+>
+> 最终结论：**不运行 HA Core、不调用 HA API、不 import HA Integration 框架；通过薄 Python protocol-host 直接复用 HA Integration 所依赖的独立协议库（如 greeclimate），由 Node 中心网关实现统一设备抽象、状态权威、ACL、自动化与 App 映射。**
+>
+> 早期“只提取协议逻辑再重写为 Node Driver”的结论修正为：“优先复用独立协议库；没有独立库的协议再从 HA 集成源码参考重写”。
 
 ## 1. 分析对象
 
@@ -150,39 +154,35 @@ HA Core 当前有约 1527 个组件，但集成代码不是独立 SDK，而是�
   → 接入现有 Registry / ACL / 自动化 / App
 ```
 
-## 6. 推荐架构
+## 6. 推荐架构（2026-12-22 定稿）
 
-保持现有 Driver SPI，不启动 HA：
-
-```text
-中心网关
-  ├─ LanDriver        已有
-  ├─ MqttDriver       已有
-  ├─ GreeDriver       新增
-  ├─ MideaDriver      新增
-  ├─ YeelightDriver   新增
-  ├─ MiioDriver       新增
-  └─ TuyaDriver       可选
-```
-
-每个 Driver 只负责：
+保持现有 Driver SPI，不启动 HA Core；通过薄 Python `protocol-host` 复用独立协议库：
 
 ```text
-discover()              发现设备
-attach(device)          建立连接/订阅
-set(deviceId, cap, v)   下发控制
-refreshState(deviceId)  TTL 补偿读
-stop()                  释放连接
+Node 中心网关（统一抽象 + 状态权威 + ACL + 持久化 + 推送）
+  ├─ LanDriver        已有（Node）
+  ├─ MqttDriver       已有（Node）
+  ├─ SimDriver        已有（Node）
+  └─ DriverCatalog / ProtocolDriver
+        └─ Python protocol-host（stdio NDJSON RPC，不是 HA）
+              ├─ GreeAdapter      → greeclimate
+              ├─ MockAdapter      → 内置演示/测试
+              ├─ MideaAdapter     → midea-local（规划）
+              ├─ YeelightAdapter  → yeelight（规划）
+              ├─ MiioAdapter      → python-miio（规划）
+              └─ KasaAdapter      → python-kasa（规划）
 ```
 
-设备进入现有 Registry 后，继续复用：
+Python 进程只承担 `discover / attach / get_state / set_capability / detach / stop`，不持有用户、权限、自动化、持久化或状态权威。Node 的 `ProtocolDriver` 将协议库返回的设备映射成规范 `DeviceDescriptor` / capability / state，后续统一进入 Registry，继续复用：
 
 - ACL；
 - 自动化；
 - 场景；
-- 状态推送；
+- 状态推送与 ACK/resync；
 - 持久化；
-- App 页面。
+- 管理员/普通用户/访客 App 页面。
+
+管理员通过 `gateway.drivers` 获取驱动清单和配置 schema，再通过 `gateway.add({type, config, name})` 接入。已落地 `gree`（`greeclimate==4.3.6`）与内置 `mock` 驱动。
 
 ## 7. 实施建议
 
@@ -225,11 +225,12 @@ stop()                  释放连接
 ## 9. 当前结论
 
 ```text
-不启动 HA、不调用 HA API：可行
-直接复制 HA 集成代码到 Node/ArkTS：不可行
-从 HA 源码提取协议、重写独立 Driver：可行
-一次性支持所有厂商：不可行
-按 2～3 个目标厂商逐步实现：推荐
+不启动 HA Core、不调用 HA API：已确定
+通过 Python protocol-host 复用独立协议库：已落地（Gree + Mock）
+直接复制 HA Integration 框架代码到 Node/ArkTS：仍然不可行
+由 Node 中心网关实现统一抽象/ACL/状态权威/App 映射：已落地
+一次性支持所有厂商协议：不现实，按独立协议库逐个扩展
+Zigbee / Z-Wave / Matter / BLE：需要硬件或系统栈，后续单独评估
 ```
 
-下一步应先确定目标厂商和真实设备，再逐个分析对应 HA 集成源码，提取协议并实现 Driver。
+下一步按同一 Driver SPI 扩展 Midea、Yeelight、Miio、Kasa、Shelly 等协议库适配器；每次新增只需协议适配器 + Catalog 描述，不改上层 ACL、自动化与 App 协议。

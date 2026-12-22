@@ -54,6 +54,19 @@ http://127.0.0.1:9100
 http://127.0.0.1:9101
 ```
 
+## 协议库设备（可选）
+
+中心网关可以在管理员 App 中按“接入方式”添加厂商协议设备，Python 协议进程由 Node 网关按需启动，不运行 HA Core：
+
+- “演示协议（无需硬件）”：需要本机有 Python 3.10+，无需安装第三方包，可直接验证协议库 → 中心网关 → App 全链路；
+- “格力空调（greeclimate）”：先安装协议库：
+
+```powershell
+python -m pip install -r gateway/drivers/python/requirements.txt
+```
+
+管理员 App 点击“+ 添加网关 / 协议设备”，选择接入方式、填写可选配置项（如格力设备 IP 可留空自动广播发现）即可。若 Python 不在 PATH，可设置 `GATEWAY_PYTHON` 指向 `python.exe`。
+
 ## 停止
 
 双击 `stop-all.bat`，或：

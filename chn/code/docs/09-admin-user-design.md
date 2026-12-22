@@ -29,7 +29,8 @@ Node 中心网关（gateway/）
   └─ ApiService                        角色过滤 + 管理 API
         │  南向适配器（可插拔）
         ├─ LanDriver  ── HTTP/SSE ──► 本机/局域网模拟器（含调试网页）
-        └─ HaDriver   ── WebSocket ─► Home Assistant（复用厂商接入）
+        └─ ProtocolDriver ── stdio NDJSON ─► Python protocol-host
+              └─ 厂商协议库（greeclimate 等，不运行 HA Core）
 ```
 
 **关键原则**
@@ -38,7 +39,7 @@ Node 中心网关（gateway/）
 2. 设备的“信息、控制、设置”完全由设备声明的能力（capability）决定，App 不预设。
 3. 管理员永远拥有全量权限；普通用户权限由 ACL 决定。
 4. 设备接入与协议解析放在 Driver；权限与业务放在 Service/API。
-5. 先跑通自建 LAN 模拟器，再实现 HA WebSocket 适配器。
+5. 先跑通自建 LAN 模拟器，再实现协议库 Driver（Python protocol-host，不运行 HA Core）。
 
 ### 2.1 状态推送与设备选择
 
@@ -294,7 +295,7 @@ access.open           校验设备可见 + lock 控制权 + confirm
 - `AdminAutomationPage.ets`：列表、新建/删除、启用开关、普通用户可见/可运行。
 - `AdminAutomationDetailPage.ets`：自动化详情页，可修改名称、触发方式、时间、动作、启用状态和 ACL。
 - `AdminMembersPage.ets`：成员列表、创建（管理员/普通用户/访客）、重置密码、删除、角色切换。
-- `AdminProfilePage.ets`：网关信息、HA 连接配置、退出登录。
+- `AdminProfilePage.ets`：网关信息、协议接入列表、退出登录。
 
 普通用户 Shell：
 
@@ -306,25 +307,15 @@ access.open           校验设备可见 + lock 控制权 + confirm
 - 所有页面根据网关返回的 `capabilities` / `allowed` 字段动态隐藏或禁用控制项；
 - 权限不足统一返回 `权限不足：...`，成员端点击“权限不足”会提示具体原因。
 
-## 8. HA 适配器
+## 8. 协议库 Driver 接入（替代旧 HA WebSocket 方案）
 
-复用 HA 的厂商接入能力，中心网关作为 HA 的客户端：
+不运行 HA Core、不调用 HA API；中心网关通过 `DriverCatalog` + `ProtocolDriver` 接入厂商协议：
 
-1. 管理员在“我的”里配置 HA 地址 + 长期令牌。
-2. `HaDriver` 连接 `ws://<ha>:8124/api/websocket`：
-   - 收到 `auth_required` → 发送 `auth`；
-   - `auth_ok` 后拉取设备/实体注册表和状态；
-   - 订阅 `state_changed`；
-   - 控制通过 `call_service`。
-3. 实体映射：
-   - `light` → 灯；
-   - `climate` → 空调；
-   - `lock` → 门禁；
-   - `sensor`（temperature/humidity/battery）→ 传感器信息；
-   - `binary_sensor`（motion/smoke）→ 传感器信息；
-   - `cover` → 窗帘（后续）。
-4. 管理员从 HA 设备/实体列表中选择导入哪些设备；未导入的不出现在 App。
-5. 第一版只做局域网 HA，不做云端。
+1. 管理员调用 `gateway.drivers` 获取可选接入方式与配置 schema；
+2. `gateway.add({ type, config, name })` 由中心网关按需启动薄 Python `protocol-host`；
+3. Python 适配器只调用独立协议库（如 `greeclimate`），返回规范设备/能力/状态；
+4. 设备统一进入 Registry，继续复用 ACL、房间、自动化、推送与持久化；
+5. 详见 `docs/10-ha-integration.md`。当前已实现 `lan`、`gree`、`mock` 三类驱动。
 
 ## 9. 实施阶段
 
@@ -342,8 +333,9 @@ access.open           校验设备可见 + lock 控制权 + confirm
 4. **P4 自动化**
    - 管理端自动化 CRUD
    - 普通端可见/可运行
-5. **P5 HA**
-   - HaDriver + 实体映射 + 导入
+5. **P5 协议库 Driver**
+   - DriverCatalog + ProtocolDriver + Python protocol-host
+   - Gree（greeclimate）+ Mock 驱动 + 统一能力映射
 6. **P6 构建**
    - `node scripts/test-all.mjs`
    - hvigor 构建 HAP，模拟器安装验证

@@ -46,7 +46,7 @@ export class ClimateService {
   /** 供界面渲染：哪些模式/风速可选，温度范围多少（FR-3.3 置灰依据） */
   capabilitiesFor(deviceId) {
     const device = this.registry.getDevice(deviceId);
-    const adapter = this.adapters.get(device.brand);
+    const adapter = device.vendorRef?.protocolDriver ? null : this.adapters.get(device.brand);
     if (adapter) return adapter.profile(deviceId);
     // 无适配器时退回设备自带的 profile（只读控制）
     const fallback = device.vendorRef?.profile;
@@ -74,7 +74,8 @@ export class ClimateService {
 
   async set(deviceId, capability, value, actor = 'user') {
     const device = this.registry.getDevice(deviceId);
-    const adapter = this.adapters.get(device.brand);
+    // 协议库 Driver 直接使用设备声明的统一能力，不再经过旧的示例红外码表适配器。
+    const adapter = device.vendorRef?.protocolDriver ? null : this.adapters.get(device.brand);
 
     if (!adapter) {
       // 没有品牌适配器：退化为通用能力下发（例如仿真空调未注册品牌）
