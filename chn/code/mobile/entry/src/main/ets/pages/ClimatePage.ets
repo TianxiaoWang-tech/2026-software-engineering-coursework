@@ -117,7 +117,6 @@ struct ClimatePage {
           this.devices = data.devices;
           this.states = data.states;
           this.environment = data.environment ?? {};
-          promptAction.showToast({ message: '已确认空调状态' });
           return;
         }
       }
@@ -235,6 +234,7 @@ struct ClimatePage {
                   .onClick(() => (this.selected = ac.id))
                 })
               }
+              .padding({ top: 4, bottom: 10 })
             }
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
@@ -251,8 +251,8 @@ struct ClimatePage {
           }
 
           if (this.selected !== '') {
-            if (this.pending || !this.connected || !this.selectedDevice()?.online) {
-              Text(this.pending ? '正在等待设备确认…' : '空调当前不可用')
+            if (!this.connected || !this.selectedDevice()?.online) {
+              Text('空调当前不可用')
                 .fontSize(12).fontColor('#B45309')
                 .width('100%').padding(10).backgroundColor('#FFF4E5').borderRadius(10)
             }
@@ -275,7 +275,7 @@ struct ClimatePage {
                 .layoutWeight(1)
                 if (this.allowed('switch')) {
                   Toggle({ type: ToggleType.Switch, isOn: this.states[this.selected]?.switch === true })
-                    .enabled(this.connected && this.selectedDevice()?.online === true && !this.pending)
+                    .enabled(this.connected && this.selectedDevice()?.online === true)
                     .onChange((on: boolean) => this.apply('switch', on))
                 } else {
                   Text('开关未开放').fontSize(10).fontColor('#B42318')
@@ -379,7 +379,7 @@ struct ClimatePage {
                 .width('100%')
               }
             }
-            .enabled(this.connected && this.selectedDevice()?.online === true && !this.pending)
+            .enabled(this.connected && this.selectedDevice()?.online === true)
             .padding(16)
             .width('100%')
             .backgroundColor(Color.White)
