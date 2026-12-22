@@ -1,0 +1,27 @@
+{
+  "name": "home-control-openharmony",
+  "version": "1.0.0",
+  "private": true,
+  "description": "基于 OpenHarmony 的家居设备控制系统 —— 控制中心（独立部署网关，零依赖，Node 可直接运行）",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node control-center/gateway/main.mjs",
+    "start:mqtt": "node control-center/gateway/main.mjs --broker --mqtt",
+    "demo": "node control-center/scripts/demo.mjs",
+    "test": "node control-center/scripts/test-all.mjs",
+    "check": "node control-center/scripts/check.mjs",
+    "sim": "node control-center/simulators/run.mjs",
+    "sim:lan": "node control-center/simulator/run.mjs"
+  },
+  "keywords": [
+    "openharmony",
+    "harmonyos",
+    "smart-home",
+    "mqtt",
+    "gateway"
+  ],
+  "license": "MIT"
+}

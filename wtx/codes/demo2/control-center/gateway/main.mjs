@@ -1,0 +1,285 @@
+#!/usr/bin/env node
+/**
+ * gateway/main.mjs
+ * 网关进程入口。
+ *
+ * 用法：
+ *   node gateway/main.mjs                       # 仿真设备 + WS 服务（默认 8765）
+ *   node gateway/main.mjs --host 0.0.0.0 --allow-insecure-lan
+ *   node gateway/main.mjs --tls-cert server.crt --tls-key server.key
+ *   node gateway/main.mjs --broker --mqtt       # 同时启动内置 MQTT Broker 与 MQTT 驱动
+ */
+
+import { GatewayApp } from './app.mjs';
+import { ApiService } from './services/api.mjs';
+import { GatewayWsServer, loadTlsConfig } from './services/ws.mjs';
+import { MqttBroker } from './drivers/mqtt/broker.mjs';
+import { createLogger } from './core/log.mjs';
+import { resolve } from 'node:path';
+
+function parseArgs(argv) {
+  const args = {
+    port: null,
+    host: null,
+    gatewayId: null,
+    broker: false,
+    brokerPort: null,
+    mqtt: false,
+    mqttHost: null,
+    log: null,
+    lan: [],
+    dataDir: null,
+    state: null,
+    noPersist: false,
+    sim: true,
+    allowInsecureLan: false,
+    tlsCert: null,
+    tlsKey: null,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    switch (a) {
+      case '--port':
+        args.port = Number(argv[++i]);
+        break;
+      case '--host':
+        args.host = argv[++i];
+        break;
+      case '--gateway-id':
+        args.gatewayId = argv[++i];
+        break;
+      case '--broker':
+        args.broker = true;
+        break;
+      case '--broker-port':
+        args.brokerPort = Number(argv[++i]);
+        break;
+      case '--mqtt':
+        args.mqtt = true;
+        break;
+      case '--mqtt-host':
+        args.mqttHost = argv[++i];
+        break;
+      case '--data-dir':
+        args.dataDir = argv[++i];
+        break;
+      case '--log':
+        args.log = argv[++i];
+        break;
+      case '--lan':
+        args.lan.push(argv[++i]);
+        break;
+      case '--state':
+        args.state = argv[++i];
+        break;
+      case '--no-persist':
+        args.noPersist = true;
+        break;
+      case '--no-sim':
+        args.sim = false;
+        break;
+      case '--tls-cert':
+        args.tlsCert = argv[++i];
+        break;
+      case '--tls-key':
+        args.tlsKey = argv[++i];
+        break;
+      case '--allow-insecure-lan':
+        args.allowInsecureLan = true;
+        break;
+      case '--help':
+      case '-h':
+        console.log('用法: node gateway/main.mjs [--port 8765] [--host 0.0.0.0] [--lan http://127.0.0.1:9100]');
+        console.log('       [--mqtt] [--mqtt-host 127.0.0.1] [--broker] [--broker-port 1883] [--log info]');
+        console.log('       [--data-dir .runtime] [--state <file>] [--no-persist] [--no-sim]');
+        console.log('       [--tls-cert <pem> --tls-key <pem>] [--allow-insecure-lan] [--gateway-id <id>]');
+        console.log('');
+        console.log('非回环监听需要设置：');
+        console.log('  GATEWAY_ADMIN_PASSWORD      管理员口令，至少 12 位');
+        console.log('  GATEWAY_KEYSTORE_PASSPHRASE 密钥库口令，至少 12 位且不同于管理员口令');
+        console.log('  GATEWAY_ACCESS_PIN          可选，4-8 位门禁 PIN');
+        process.exit(0);
+        break;
+      default:
+        break;
+    }
+  }
+  if (args.broker) args.mqtt = true;
+  return args;
+}
+
+function loadConfig(argv, env = process.env) {
+  const args = parseArgs(argv);
+
+  if (!Number.isInteger(args.port !== null ? args.port : Number(env.GATEWAY_PORT ?? 8765)) ||
+      Number(args.port ?? env.GATEWAY_PORT ?? 8765) < 0 ||
+      Number(args.port ?? env.GATEWAY_PORT ?? 8765) > 65535) {
+    throw new Error('网关端口必须是 0-65535 的整数');
+  }
+  args.port = Number(args.port ?? env.GATEWAY_PORT ?? 8765);
+  args.host = args.host ?? env.GATEWAY_HOST ?? '127.0.0.1';
+  args.gatewayId = args.gatewayId ?? env.GATEWAY_ID ?? 'gateway-001';
+  args.tlsCert = args.tlsCert ?? env.GATEWAY_TLS_CERT ?? null;
+  args.tlsKey = args.tlsKey ?? env.GATEWAY_TLS_KEY ?? null;
+  args.log = args.log ?? env.GATEWAY_LOG ?? 'info';
+  args.mqttHost = args.mqttHost ?? env.GATEWAY_MQTT_HOST ?? '127.0.0.1';
+  args.mqttUsername = env.GATEWAY_MQTT_USERNAME;
+  args.mqttPassword = env.GATEWAY_MQTT_PASSWORD;
+  if (args.mqttPassword !== undefined && !args.mqttUsername) {
+    throw new Error('MQTT 口令需要同时设置 GATEWAY_MQTT_USERNAME');
+  }
+  const brokerPort = Number(args.brokerPort ?? env.GATEWAY_MQTT_PORT ?? 1883);
+  if (!Number.isInteger(brokerPort) || brokerPort < 0 || brokerPort > 65535) {
+    throw new Error('MQTT 端口必须是 0-65535 的整数');
+  }
+  args.brokerPort = brokerPort;
+
+  if (!['debug', 'info', 'warn', 'error', 'silent'].includes(args.log)) {
+    throw new Error('无效的日志级别');
+  }
+  if (!args.host.trim() || !args.gatewayId.trim()) {
+    throw new Error('网关 host 和 gateway-id 不能为空');
+  }
+
+  const dataDir = resolve(args.dataDir ?? env.GATEWAY_DATA_DIR ?? '.runtime');
+  args.dataDir = dataDir;
+  args.state = args.noPersist ? null : (args.state ?? resolve(dataDir, 'gateway-state.json'));
+
+  const loopback = ['127.0.0.1', '::1', 'localhost'].includes(args.host);
+  const adminName = env.GATEWAY_ADMIN_NAME ?? 'admin';
+  const adminPassword = env.GATEWAY_ADMIN_PASSWORD;
+  // 回环演示允许沿用历史默认密钥库口令；非回环必须显式提供合格口令
+  const keystorePassphrase = env.GATEWAY_KEYSTORE_PASSPHRASE ?? (loopback ? 'home-control-dev' : undefined);
+  const accessPin = env.GATEWAY_ACCESS_PIN;
+
+  if (!adminName.trim()) throw new Error('GATEWAY_ADMIN_NAME 不能为空');
+  if (accessPin !== undefined && !/^\d{4,8}$/.test(accessPin)) {
+    throw new Error('GATEWAY_ACCESS_PIN 必须是 4-8 位数字');
+  }
+  if (adminPassword !== undefined && !adminPassword.trim()) {
+    throw new Error('GATEWAY_ADMIN_PASSWORD 不能为空');
+  }
+
+  if (!loopback) {
+    if (!args.tlsCert && !args.allowInsecureLan) {
+      throw new Error('非回环监听需要 TLS 证书，或显式使用 --allow-insecure-lan 仅限可信局域网');
+    }
+    if ((adminPassword?.trim().length ?? 0) < 12) {
+      throw new Error('非回环监听要求 GATEWAY_ADMIN_PASSWORD 至少 12 位');
+    }
+    const usablePassphrase = (keystorePassphrase?.trim().length ?? 0) >= 12 &&
+      keystorePassphrase !== adminPassword && keystorePassphrase !== 'home-control-dev';
+    if (!usablePassphrase) {
+      throw new Error('非回环监听要求 GATEWAY_KEYSTORE_PASSPHRASE 至少 12 位，且不能与管理员口令相同');
+    }
+    if (accessPin === '2468') {
+      throw new Error('非回环监听不能使用默认门禁 PIN 2468');
+    }
+  } else if (adminPassword !== undefined && adminPassword.trim().length < 8) {
+    throw new Error('管理员口令至少 8 位');
+  }
+  if (keystorePassphrase !== undefined && keystorePassphrase.trim().length < 8) {
+    throw new Error('GATEWAY_KEYSTORE_PASSPHRASE 至少 8 位');
+  }
+  if (args.mqtt && !args.mqttHost.trim()) throw new Error('MQTT host 不能为空');
+  if (args.broker && args.mqttHost !== '127.0.0.1') {
+    throw new Error('内置 MQTT Broker 仅监听回环；连接外部 Broker 请用 --mqtt --mqtt-host <ip>');
+  }
+  if (Boolean(args.tlsCert) !== Boolean(args.tlsKey)) {
+    throw new Error('TLS 证书和私钥必须同时配置');
+  }
+
+  args.loopback = loopback;
+  args.adminName = adminName;
+  args.accounts = adminPassword === undefined
+    ? {}
+    : { adminName, adminPassword, demoAccounts: false };
+  args.access = accessPin !== undefined
+    ? { pin: accessPin }
+    : (loopback ? {} : { pin: null });
+  args.keystorePassphrase = keystorePassphrase;
+  return args;
+}
+
+async function main() {
+  const args = loadConfig(process.argv.slice(2));
+  const logger = createLogger({ level: args.log, scope: 'main' });
+  const tls = loadTlsConfig({ keyPath: args.tlsKey, certPath: args.tlsCert });
+
+  let broker = null;
+  if (args.broker) {
+    broker = new MqttBroker({ port: args.brokerPort, logger: logger.child('broker') });
+    const info = await broker.listen();
+    logger.info(`built-in MQTT broker on ${info.host}:${info.port}`);
+    args.brokerPort = info.port;
+  }
+
+  const app = new GatewayApp({
+    logger,
+    config: {
+      logLevel: args.log,
+      gatewayId: args.gatewayId,
+      mqtt: {
+        enabled: args.mqtt,
+        host: args.mqttHost,
+        port: args.brokerPort,
+        username: args.mqttUsername,
+        password: args.mqttPassword,
+      },
+      keystore: {
+        file: `${args.dataDir}/keys.json`,
+        passphrase: args.keystorePassphrase,
+      },
+      accounts: args.accounts,
+      access: args.access,
+      lanGateways: args.lan,
+      persistenceFile: args.state,
+      simDriver: args.sim,
+    },
+  });
+
+  await app.start({ withMqtt: args.mqtt });
+
+  const api = new ApiService({ app });
+  const ws = new GatewayWsServer({
+    api,
+    app,
+    logger: logger.child('ws'),
+    host: args.host,
+    port: args.port,
+    tls,
+  });
+  const info = await ws.listen();
+  const scheme = info.secure ? 'wss' : 'ws';
+
+  console.log('');
+  console.log('  家居设备控制系统 · OpenHarmony 网关');
+  console.log(`  设备 ${app.registry.listDevices().length} 台 / 区域 ${app.registry.listAreas().length} 个 / 适配器 ${app.adapters.list().length} 个`);
+  console.log(`  WebSocket : ${scheme}://${info.host}:${info.port}${args.broker ? `  MQTT: ${args.brokerPort}` : ''}`);
+  console.log(`  健康检查  : ${scheme === 'wss' ? 'https' : 'http'}://${info.host}:${info.port}/healthz`);
+  if (args.accounts.adminPassword) {
+    console.log(`  管理员    : ${args.adminName} / GATEWAY_ADMIN_PASSWORD`);
+    console.log('  演示账号  : 已关闭（生产/局域网模式）');
+  } else {
+    console.log('  账户      : admin/admin12345 · member/member12345 · guest/guest12345');
+  }
+  console.log('  数据目录  :', args.dataDir);
+  console.log('  状态文件  :', args.state ?? '(已关闭持久化)');
+  console.log('  契约指纹  :', app.keystore?.fingerprint);
+  console.log('');
+
+  const shutdown = async (signal) => {
+    logger.info(`收到 ${signal}，正在关闭…`);
+    await ws.close();
+    await app.stop();
+    await broker?.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+main().catch((err) => {
+  console.error('启动失败:', err);
+  process.exit(1);
+});
