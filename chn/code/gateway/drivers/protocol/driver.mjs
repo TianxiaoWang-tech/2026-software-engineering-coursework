@@ -28,6 +28,15 @@ export function resolvePython(explicit = null) {
   if (process.env.GATEWAY_PYTHON) return process.env.GATEWAY_PYTHON;
   if (cachedDefaultPython) return cachedDefaultPython;
   const candidates = [];
+  // Project-local venv (ignored by git) lets users install optional protocol
+  // libraries without touching the system Python.
+  const projectVenvs = [
+    fileURLToPath(new URL('../../../.runtime/venv/Scripts/python.exe', import.meta.url)),
+    fileURLToPath(new URL('../../../.runtime/venv/bin/python', import.meta.url)),
+  ];
+  for (const candidate of projectVenvs) {
+    if (fs.existsSync(candidate)) candidates.push(candidate);
+  }
   if (process.platform === 'win32') {
     const dirs = (process.env.PATH || '').split(path.delimiter);
     for (const dir of dirs) {

@@ -74,16 +74,40 @@
 ## 3. 使用方式
 
 ```powershell
-# 可选：安装格力协议库（演示 mock 驱动不需要）
-python -m pip install -r gateway/drivers/python/requirements.txt
+# 推荐：项目本地 venv 安装可选协议库（演示 mock 驱动不需要）
+python -m venv .runtime\venv
+.\.runtime\venv\Scripts\python.exe -m pip install -r gateway\drivers\python\requirements.txt
 
-# 启动网关与模拟器（协议进程由网关按需启动）
+# 启动网关与局域网模拟器（协议进程由网关按需启动）
 .\start-all.ps1
 ```
 
 管理员 App：`+ 添加` → 选择“演示协议（无需硬件）”或“格力空调（greeclimate）” → 接入 → 配置设备选择/ACL/自动化。
 
-## 4. 后续扩展
+## 4. 真实开源协议模拟设备联调
+
+新增 `simulator/vendor-gree.mjs` 与 `simulator/vendor-gree.config.json`：
+
+- 基于开源 `greeclimate==4.3.6` 自带的 `gree_emulator`；
+- 监听 `127.0.0.1:7000`（格力局域网协议 UDP），模拟“客厅格力空调”“主卧格力空调”两台设备；
+- 通过真实协议帧完成扫描发现、绑定、AES-GCM/ECB 加解密、状态查询与控制。
+
+联调结果（`tests/gree-emulator.test.mjs`）：
+
+```text
+启动模拟网关（gree_emulator）
+→ 中心网关 gateway.add(type=gree, config.host=127.0.0.1)
+→ greeclimate 发现 2 台设备
+→ 管理员只选择客厅空调接入
+→ 控制 switch=true / hvac_mode=cool / target_temp=23 / fan_speed=high / swing=true
+→ Registry 状态更新为 23℃ 等目标值
+→ TTL 补偿读通过真实 update_state 往返后仍为 23℃
+→ 删除网关后 Python 协议进程退出
+```
+
+联调过程中发现并修复了一个真实库使用问题：`greeclimate` 的 `update_state()` 只负责发送状态请求，状态要等稍后到达的 `DATA` 回调；适配器现在为每次状态请求注册等待器，等待回调后再映射状态，避免读到旧值。另为 V2 固件绑定增加 `bindTimeoutSec` 配置。
+
+## 5. 后续扩展
 
 - 按同样方式新增 `midea`、`yeelight`、`miio`、`kasa`、`shelly` 等独立协议库适配器；
 - 添加新设备类别（开关/插座/窗帘/传感器）时只补能力模板和对应页面；

@@ -14,6 +14,7 @@
     "test": "node scripts/test-all.mjs",
     "sim": "node simulators/run.mjs",
     "sim:lan": "node simulator/run.mjs",
+    "sim:gree": "node simulator/vendor-gree.mjs",
     "start:win": "powershell -NoProfile -ExecutionPolicy Bypass -File start-all.ps1"
   },
   "keywords": [

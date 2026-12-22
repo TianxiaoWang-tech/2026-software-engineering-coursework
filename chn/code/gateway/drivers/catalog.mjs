@@ -63,6 +63,20 @@ export const PROTOCOL_DRIVER_MANIFESTS = [
         required: false,
         default: 2,
       },
+      {
+        key: 'stateTimeoutSec',
+        label: '状态响应超时（秒）',
+        type: 'number',
+        required: false,
+        default: 3,
+      },
+      {
+        key: 'bindTimeoutSec',
+        label: '绑定超时（秒）',
+        type: 'number',
+        required: false,
+        default: 10,
+      },
     ],
   },
   {

@@ -211,10 +211,29 @@ Python protocol-host 只使用标准库即可运行；只有选择具体协议�
 python -m pip install -r gateway/drivers/python/requirements.txt
 ```
 
-- 默认自动探测可用的 Python（跳过 Windows Store 占位别名）；
+- 默认自动探测可用的 Python：优先项目内 `.runtime/venv`，跳过 Windows Store 占位别名；
 - 可用环境变量 `GATEWAY_PYTHON` 指定解释器；
 - `start-all.ps1` 无需额外进程，`protocol-host` 由 Node 在管理员添加对应网关时按需启动；
 - 未安装 `greeclimate` 时，添加格力驱动会返回明确错误提示；内置 `mock` 驱动不需要任何额外依赖，可直接验证完整链路。
+
+### 格力真实协议模拟设备联调
+
+`simulator/vendor-gree.mjs` 包装 `greeclimate` 自带的开源 `gree_emulator`，模拟真实格力空调的局域网报文体、发现/绑定/加密和控制流程：
+
+```powershell
+python -m venv .runtime\venv
+.\.runtime\venv\Scripts\python.exe -m pip install -r gateway\drivers\python\requirements.txt
+node simulator\vendor-gree.mjs        # 默认读取 simulator/vendor-gree.config.json，UDP 127.0.0.1:7000
+```
+
+配置中有两台模拟空调（客厅/主卧）。管理员添加 `gree` 驱动并填写 `host: 127.0.0.1`，中心网关通过 `ProtocolDriver → protocol-host → greeclimate` 完成：
+
+```text
+UDP 扫描发现 2 台设备 → 选择 1 台接入 → 开关/模式/23℃/高风/摆风控制
+→ 状态回流 Registry → TTL 补偿读（等待 DATA 响应）→ 删除网关释放协议进程
+```
+
+注意：`greeclimate` 的 `update_state()` 只发送状态请求，状态由稍后到达的 `DATA` 回调更新；我们的 `adapters/gree.py` 已通过状态等待器等待响应后再映射状态，避免读到旧值。`gree_emulator` 的 V2 固件绑定需要先尝试 V1 再回退 V2，可通过 `bindTimeoutSec` 调整绑定超时。
 
 ## 8. 安全与限制
 

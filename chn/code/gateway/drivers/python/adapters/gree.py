@@ -48,10 +48,15 @@ class GreeAdapter(ProtocolAdapter):
         poll = float(self.config.get("pollIntervalSec", 30) or 0)
         self.poll_interval = poll if poll > 0 else 30.0
         self._scan_timeout = max(0.5, float(self.config.get("discoveryTimeoutSec", 2) or 2))
+        self._state_timeout = max(0.5, float(self.config.get("stateTimeoutSec", 3) or 3))
+        self._bind_timeout = max(0.5, float(self.config.get("bindTimeoutSec", 10) or 10))
         self._host = str(self.config.get("host") or "").strip()
         self._infos: dict[str, Any] = {}
         self._devices: dict[str, Any] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        # greeclimate's update_state() only sends the status request; the DATA reply
+        # arrives later through registered handlers. Wait for that reply before mapping.
+        self._state_waiters: dict[str, set[asyncio.Event]] = {}
         self._lib: dict[str, Any] | None = None
 
     # ------------------------------------------------------------------ lib
@@ -259,10 +264,18 @@ class GreeAdapter(ProtocolAdapter):
         if info is None:
             raise ProtocolError(f"格力设备信息缺失: {device_id}，请刷新网关重新发现设备", reason="offline")
         try:
-            device = lib["AirConditionerDevice"](info)
+            device = lib["AirConditionerDevice"](info, bind_timeout=self._bind_timeout)
             lock = self._locks.setdefault(device_id, asyncio.Lock())
+            waiters = self._state_waiters.setdefault(device_id, set())
 
-            def on_update(*_args: Any, _device=device, _id=device_id) -> None:
+            def on_update(
+                *_args: Any,
+                _device=device,
+                _id=device_id,
+                _waiters=waiters,
+            ) -> None:
+                for waiter in tuple(_waiters):
+                    waiter.set()
                 if not self._closing:
                     try:
                         asyncio.get_running_loop().create_task(self._push_from_handler(_id, _device))
@@ -272,14 +285,32 @@ class GreeAdapter(ProtocolAdapter):
             device.add_handler(lib["Response"].DATA, on_update)
             device.add_handler(lib["Response"].RESULT, on_update)
             await device.bind()
-            await device.update_state()
             self._devices[device_id] = device
             self._infos[device_id] = info
             async with lock:
-                state = self._read_state(device)
+                # bind() schedules an automatic initial status request; issue our own and
+                # wait for a DATA/RESULT handler callback so the mapped state is fresh.
+                state = await self._request_state_locked(device_id, device)
             return state or None
         except Exception as exc:
             raise self._map_error(exc) from exc
+
+    async def _request_state_locked(self, device_id: str, device: Any) -> dict[str, Any]:
+        waiters = self._state_waiters.setdefault(device_id, set())
+        waiter = asyncio.Event()
+        waiters.add(waiter)
+        try:
+            try:
+                await device.update_state()
+            except Exception as exc:
+                raise self._map_error(exc) from exc
+            try:
+                await asyncio.wait_for(waiter.wait(), timeout=self._state_timeout)
+            except asyncio.TimeoutError as exc:
+                raise ProtocolError("格力设备状态响应超时", reason="timeout") from exc
+            return self._read_state(device)
+        finally:
+            waiters.discard(waiter)
 
     async def _push_from_handler(self, device_id: str, device: Any) -> None:
         lock = self._locks.setdefault(device_id, asyncio.Lock())
@@ -290,6 +321,9 @@ class GreeAdapter(ProtocolAdapter):
     async def detach(self, device_id: str) -> None:
         device = self._devices.pop(device_id, None)
         self._locks.pop(device_id, None)
+        waiters = self._state_waiters.pop(device_id, None)
+        for waiter in tuple(waiters or ()):
+            waiter.set()
         if device is not None:
             try:
                 device.close()
@@ -303,8 +337,7 @@ class GreeAdapter(ProtocolAdapter):
         lock = self._locks.setdefault(device_id, asyncio.Lock())
         try:
             async with lock:
-                await device.update_state()
-                return self._read_state(device)
+                return await self._request_state_locked(device_id, device)
         except Exception as exc:
             raise self._map_error(exc) from exc
 
@@ -358,6 +391,10 @@ class GreeAdapter(ProtocolAdapter):
                 device.close()
             except Exception:
                 pass
+        for waiters in self._state_waiters.values():
+            for waiter in tuple(waiters):
+                waiter.set()
+        self._state_waiters.clear()
         self._devices.clear()
         self._infos.clear()
         self._locks.clear()

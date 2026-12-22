@@ -59,13 +59,33 @@ http://127.0.0.1:9101
 中心网关可以在管理员 App 中按“接入方式”添加厂商协议设备，Python 协议进程由 Node 网关按需启动，不运行 HA Core：
 
 - “演示协议（无需硬件）”：需要本机有 Python 3.10+，无需安装第三方包，可直接验证协议库 → 中心网关 → App 全链路；
-- “格力空调（greeclimate）”：先安装协议库：
+- “格力空调（greeclimate）”：推荐在项目本地 venv 安装开源协议库（`resolvePython` 会自动优先使用 `.runtime/venv`）：
 
 ```powershell
-python -m pip install -r gateway/drivers/python/requirements.txt
+python -m venv .runtime\venv
+.\.runtime\venv\Scripts\python.exe -m pip install -r gateway\drivers\python\requirements.txt
 ```
 
-管理员 App 点击“+ 添加网关 / 协议设备”，选择接入方式、填写可选配置项（如格力设备 IP 可留空自动广播发现）即可。若 Python 不在 PATH，可设置 `GATEWAY_PYTHON` 指向 `python.exe`。
+管理中心网关会按需启动 Python protocol-host；也可用环境变量 `GATEWAY_PYTHON` 指定解释器。
+
+### 模拟格力设备网关联调
+
+`simulator/vendor-gree.mjs` 基于 `greeclimate==4.3.6` 自带的 `gree_emulator`，用真实格力局域网协议帧（UDP 7000，AES-GCM/ECB 加密）模拟 2 台格力空调：
+
+```powershell
+node simulator\vendor-gree.mjs
+# 或 npm run sim:gree
+```
+
+默认读取 `simulator/vendor-gree.config.json`，输出两台模拟设备：`客厅格力空调`、`主卧格力空调`。
+
+管理员 App：`+ 添加` → 选择“格力空调（greeclimate）” → 配置中填写设备 IP `127.0.0.1`（发现等待 1.5 秒、状态超时 3 秒、绑定超时可按需调整）→ 接入 → 设备选择中可只勾选一台 → 在空调页控制开关/模式/温度/风速/摆风。
+
+自动化验证（需已安装 `.runtime\venv` 依赖）：
+
+```powershell
+node --test tests/gree-emulator.test.mjs
+```
 
 ## 停止
 
