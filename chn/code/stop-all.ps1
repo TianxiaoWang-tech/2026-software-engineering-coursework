@@ -20,6 +20,7 @@ if (Test-Path $pidFile) {
     $data = Get-Content -Raw -LiteralPath $pidFile | ConvertFrom-Json
     if ($data.simulator) { Stop-ByPid ([int]$data.simulator) }
     if ($data.deviceSimulator) { Stop-ByPid ([int]$data.deviceSimulator) }
+    if ($data.greeSimulator) { Stop-ByPid ([int]$data.greeSimulator) }
     if ($data.gateway) { Stop-ByPid ([int]$data.gateway) }
   } catch {
     Write-Host "读取 pids.json 失败: $($_.Exception.Message)"
@@ -27,14 +28,18 @@ if (Test-Path $pidFile) {
   Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
 }
 
-# 兜底：按命令行匹配本目录的模拟器/网关进程
+# 兜底：按命令行匹配本目录的模拟器/协议网关/中心网关进程
 $escaped = [Regex]::Escape($Root)
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
   Where-Object {
-    $_.Name -eq 'node.exe' -and
-    $_.CommandLine -and
-    $_.CommandLine -match $escaped -and
-    ($_.CommandLine -match 'simulator[\\/]run\.mjs' -or $_.CommandLine -match 'gateway[\\/]main\.mjs')
+    $_.CommandLine -and $_.CommandLine -match $escaped -and (
+      ($_.Name -eq 'node.exe' -and (
+        $_.CommandLine -match 'simulator[\\/]run\.mjs' -or
+        $_.CommandLine -match 'simulator[\\/]vendor-gree\.mjs' -or
+        $_.CommandLine -match 'gateway[\\/]main\.mjs'
+      )) -or
+      ($_.Name -match '^python(w)?\.exe$' -and $_.CommandLine -match 'gree_emulator')
+    )
   } |
   ForEach-Object { Stop-ByPid ([int]$_.ProcessId) }
 

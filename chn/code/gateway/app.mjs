@@ -336,6 +336,32 @@ export class GatewayApp {
       }
     }
 
+    // 配置里的协议库网关（例如 --gree 127.0.0.1）作为演示设备自动补齐；
+    // 已在持久化状态中恢复的同类型/同地址网关不会重复添加。
+    for (const spec of Array.isArray(this.config.protocolGateways) ? this.config.protocolGateways : []) {
+      const type = spec?.type ?? spec?.driver;
+      if (!type) continue;
+      const config = { ...(spec.config ?? {}) };
+      const host = config.host ? String(config.host).toLowerCase() : '';
+      const already = [...this.gateways.gateways.values()].some((g) => {
+        if (g.type !== type) return false;
+        if (host && String(g.config?.host ?? '').toLowerCase() === host) return true;
+        if (spec.endpoint && g.endpoint === spec.endpoint) return true;
+        return false;
+      });
+      if (already) continue;
+      try {
+        await this.gateways.add({
+          type,
+          config,
+          name: spec.name,
+          expectedKind: spec.expectedKind ?? null,
+        });
+      } catch (err) {
+        this.logger.warn(`auto add protocol gateway failed ${type}: ${err.message}`);
+      }
+    }
+
     // 恢复管理员改过的设备名称/区域（设备本身由驱动重新发现）。
     if (Array.isArray(saved?.deviceOverrides)) {
       for (const item of saved.deviceOverrides) {

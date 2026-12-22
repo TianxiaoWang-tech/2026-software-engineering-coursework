@@ -193,6 +193,29 @@ test('protocol: 驱动目录、mock 协议设备控制、ACL、补偿读与移�
   }
 });
 
+test('protocol: 配置 protocolGateways 时启动自动接入协议网关', { skip: !PYTHON }, async () => {
+  const app = new GatewayApp({
+    logger: silent,
+    config: {
+      simDriver: false,
+      protocolGateways: [
+        { type: 'mock', name: '自动协议网关', config: { pollIntervalSec: 1 } },
+      ],
+    },
+  });
+  await app.start({ withMqtt: false });
+  try {
+    const gateways = app.gateways.list();
+    assert.equal(gateways.length, 1);
+    assert.equal(gateways[0].type, 'mock');
+    assert.equal(gateways[0].name, '自动协议网关');
+    assert.equal(gateways[0].deviceCount, 1);
+    assert.ok(app.registry.hasDevice('mock:ac-1'));
+  } finally {
+    await app.stop();
+  }
+});
+
 test('protocol: 缺少协议库时提示明确且不残留驱动', { skip: !PYTHON || HAS_GREECLIMATE }, async () => {
   const app = new GatewayApp({ logger: silent, config: { simDriver: false } });
   await app.start({ withMqtt: false });

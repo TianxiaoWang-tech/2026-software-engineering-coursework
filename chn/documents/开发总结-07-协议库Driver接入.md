@@ -78,9 +78,12 @@
 python -m venv .runtime\venv
 .\.runtime\venv\Scripts\python.exe -m pip install -r gateway\drivers\python\requirements.txt
 
-# 启动网关与局域网模拟器（协议进程由网关按需启动）
+# 启动全部设备网关与中心网关：
+# 局域网模拟网关(9100) + 独立书房灯(9101) + 格力协议模拟网关(UDP 7000) + 中心网关(8765)
 .\start-all.ps1
 ```
+
+`start-all.ps1` 会自动完成 7 台设备的接入（LAN 4 + 独立灯 1 + 格力模拟 2），停止时由 `stop-all.ps1` 一并清理格力模拟网关及协议子进程。安装 `greeclimate` 后中心网关通过 `--gree 127.0.0.1` 自动添加协议网关；未安装时只跳过格力模拟网关并提示安装命令。
 
 管理员 App：`+ 添加` → 选择“演示协议（无需硬件）”或“格力空调（greeclimate）” → 接入 → 配置设备选择/ACL/自动化。
 

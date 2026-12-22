@@ -32,6 +32,7 @@ function parseArgs(argv) {
     mqttOptions: {},
     log: 'info',
     lan: [],
+    gree: [],
     dataDir: '.runtime',
     state: undefined,
     sim: true,
@@ -93,6 +94,12 @@ function parseArgs(argv) {
       case '--lan':
         args.lan.push(argv[++i]);
         break;
+      case '--gree': {
+        const value = argv[++i];
+        if (!value || value.startsWith('--')) throw new Error('--gree 需要设备 IP 地址');
+        args.gree.push(value);
+        break;
+      }
       case '--state':
         args.state = argv[++i];
         break;
@@ -108,6 +115,7 @@ function parseArgs(argv) {
       case '--help':
       case '-h':
         console.log('用法: node gateway/main.mjs [--port 8765] [--host 0.0.0.0] [--lan http://127.0.0.1:9100]');
+        console.log('       [--gree 127.0.0.1]  # 自动接入格力协议库网关（greeclimate）');
         console.log('       [--mqtt] [--broker] [--broker-port 1883] [--log info] [--state <file>] [--no-persist] [--no-sim]');
         console.log('       [--data-dir <dir>] [--tls-cert <pem> --tls-key <pem>]');
         console.log('       [--mqtt-host <host>] [--mqtt-port <port>] [--mqtt-tls] [--mqtt-ca <PEM>]');
@@ -234,6 +242,21 @@ async function main() {
       accounts: args.accounts,
       access: args.access,
       lanGateways: args.lan,
+      protocolGateways: args.gree.map((host) => {
+        const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host.trim());
+        return {
+          type: 'gree',
+          name: '格力模拟协议网关',
+          config: {
+            host,
+            discoveryTimeoutSec: 1.5,
+            stateTimeoutSec: 3,
+            pollIntervalSec: 5,
+            // 模拟器/多数新固件走 CipherV2，缩短先试 V1 的超时；真实设备可通过 App 配置更大值。
+            bindTimeoutSec: loopback ? 1 : 10,
+          },
+        };
+      }),
       persistenceFile: args.state,
       simDriver: args.sim,
     },

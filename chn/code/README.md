@@ -18,7 +18,7 @@ node scripts/demo.mjs
 # 2. 启动网关（含内置 MQTT Broker 与仿真家庭）
 node gateway/main.mjs --broker --mqtt
 
-# 3. 跑全部测试（110 项，含可选协议库用例）
+# 3. 跑全部测试（111 项，含可选协议库用例）
 node scripts/test-all.mjs
 ```
 
@@ -85,7 +85,7 @@ node gateway/main.mjs --host 0.0.0.0 --port 8765 `
 │
 ├── simulators/                    # 设备仿真器（MQTT 灯/温湿度/空调）
 ├── scripts/                       # test-all.mjs、demo.mjs
-├── tests/                         # 110 项自动化用例（含格力开源协议模拟设备联调）
+├── tests/                         # 111 项自动化用例（含格力开源协议模拟设备联调）
 ├── docs/                          # 设计/手册/测试报告/PPT 大纲/视频脚本
 ├── prompts/                       # AI 提示词记录（A/B/C/D 各自独占）
 ├── 01~04 *.md                     # 需求与协作文档
@@ -149,7 +149,7 @@ node gateway/main.mjs --host 0.0.0.0 --port 8765 `
 | 网关全链路（12 设备 / 3 品牌 / 4 中心） | ✅ 可运行 |
 | 协议库 Driver | ✅ `gateway.drivers` + `ProtocolDriver` + Python protocol-host；已含格力（greeclimate）与演示协议，App 可按接入方式动态配置 |
 | 格力协议模拟联调 | ✅ `simulator/vendor-gree.mjs`（gree_emulator，UDP 7000 真实协议帧）+ `gree` Driver 发现/选择/控制/补偿读通过 |
-| 自动化测试 | ✅ 110 项（当前 109 通过 + 1 项按依赖跳过） |
+| 自动化测试 | ✅ 111 项（当前 110 通过 + 1 项按依赖跳过） |
 | ArkTS 客户端 | ✅ 已编译成 HAP，并在官方模拟器（API 26）上跑通登录→四中心全链路 |
 | 普通用户端 | ✅ `MemberHomePage`：设备 / 自动化 / 我的，含权限说明与退出登录 |
 | 自动化详情 | ✅ `AdminAutomationDetailPage`：详情、修改触发方式/动作/启用状态/普通用户 ACL |
