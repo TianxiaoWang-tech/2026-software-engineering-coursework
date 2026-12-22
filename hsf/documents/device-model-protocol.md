@@ -1,5 +1,7 @@
 # 设备物模型与通信协议（P1 基线）
 
+当前网关联调以 [WebSocket v1 契约](../../wlq/codes/control-center/contracts/gateway-api.d.ts) 和 [MQTT 设备主题](../../wlq/documents/控制中心联调与交付说明.md#设备端接入) 为准。本文原有 MQTT 主题及本地 setter 约定记录 P1 设计。远端控制等待网关回执与设备上报，接入方可从 `DeviceState` 读取执行中和结果状态。
+
 本文定义智能家居系统的设备物模型、消息格式与适配器契约。当前 P1 由 `LocalMockAdapter` 在端内实现；P2 起同一套模型通过 MQTT / Home Assistant 传输，协议字段不变。
 
 ## 1. 设备类型（物模型）

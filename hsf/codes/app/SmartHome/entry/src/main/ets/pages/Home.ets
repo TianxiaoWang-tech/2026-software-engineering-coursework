@@ -1,6 +1,6 @@
 import { DeviceKind, DeviceState, RoomGroup, SceneOption } from '../model/DeviceModel';
 import { DevicePort } from '../ports/DevicePort';
-import { getDevicePort } from '../services/AdapterProvider';
+import { getActiveGateway, getDevicePort } from '../services/AdapterProvider';
 
 const PAGE_BG: string = '#F3F5F9';
 const CARD_BG: string = '#FFFFFF';
@@ -15,7 +15,12 @@ struct Home {
   @State alarmText: string = '';
   @State activeScene: string = 'home';
   private port: DevicePort = getDevicePort();
-  private scenes: SceneOption[] = [
+  @State remote: boolean = false;
+  @State sourceText: string = '本地模拟';
+  @State sceneMessage: string = '';
+  @State sceneEnabled: boolean = true;
+  @State scenes: SceneOption[] = [];
+  private localScenes: SceneOption[] = [
     new SceneOption('home', '回家'),
     new SceneOption('away', '离家'),
     new SceneOption('sleep', '睡眠')
@@ -30,11 +35,28 @@ struct Home {
     this.refresh();
   }
 
+  onPageShow(): void {
+    const selected = getDevicePort();
+    if (this.port !== selected) {
+      this.port.unsubscribe(this.listener);
+      this.port = selected;
+      this.port.subscribe(this.listener);
+    }
+    this.port.start();
+    this.refresh();
+  }
+
   aboutToDisappear(): void {
     this.port.unsubscribe(this.listener);
   }
 
   private refresh(): void {
+    const remote = getActiveGateway();
+    this.remote = remote !== null;
+    this.sourceText = remote?.getConnectionText() ?? '本地模拟';
+    this.scenes = remote?.getScenes() ?? this.localScenes;
+    this.sceneMessage = remote?.getSceneText() ?? '';
+    this.sceneEnabled = remote === null || (remote.canWrite() && this.sceneMessage !== '正在执行…');
     const all: DeviceState[] = this.port.listDevices();
     this.deviceCount = all.length;
     const rooms: string[] = [];
@@ -50,15 +72,18 @@ struct Home {
     });
     this.groups = next;
     const sensor: DeviceState | undefined = all.find((d: DeviceState): boolean => d.kind === DeviceKind.SENSOR_TH);
-    if (sensor !== undefined) {
-      this.tempText = sensor.temperature.toFixed(1);
-      this.humidityText = sensor.humidity.toString();
-    }
+    this.tempText = sensor !== undefined && Number.isFinite(sensor.temperature) ? sensor.temperature.toFixed(1) : '--';
+    this.humidityText = sensor !== undefined && Number.isFinite(sensor.humidity) ? sensor.humidity.toString() : '--';
     const smoke: DeviceState | undefined = all.find((d: DeviceState): boolean => d.kind === DeviceKind.SMOKE && d.alarm);
     this.alarmText = smoke === undefined ? '' : ('烟雾告警：' + smoke.name + '，请立即处理');
   }
 
   private runScene(key: string): void {
+    const remote = getActiveGateway();
+    if (remote !== null) {
+      remote.runScene(key);
+      return;
+    }
     this.activeScene = key;
     const all: DeviceState[] = this.port.listDevices();
     all.forEach((d: DeviceState): void => {
@@ -94,12 +119,16 @@ struct Home {
       Column() {
         Text(d.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor('#1F2937')
         Text(d.statusText).fontSize(12).fontColor('#8A94A6').margin({ top: 3 })
+        if (d.commandText !== '') {
+          Text(d.commandText).fontSize(12).fontColor('#5A6476').margin({ top: 3 })
+        }
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       .margin({ left: 6 })
       if (d.kind === DeviceKind.LIGHT || d.kind === DeviceKind.AC) {
         Toggle({ type: ToggleType.Switch, isOn: d.on })
+          .enabled(d.canWrite('switch'))
           .onChange((isOn: boolean) => {
             this.port.setPower(d.id, isOn);
           })
@@ -129,16 +158,19 @@ struct Home {
         Row() {
           Column() {
             Text('我的家').fontSize(26).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-            Text(this.deviceCount + ' 个设备 · 本地模拟运行').fontSize(12).fontColor('#D9E3FF').margin({ top: 4 })
+            Text(this.deviceCount + ' 个设备 · ' + this.sourceText).fontSize(12).fontColor('#D9E3FF').margin({ top: 4 })
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          Text('LocalMock')
+          Button('网关设置')
             .fontSize(11)
             .fontColor('#FFFFFF')
             .padding({ left: 10, right: 10, top: 5, bottom: 5 })
             .backgroundColor('#33FFFFFF')
             .borderRadius(10)
+            .onClick(() => {
+              this.getUIContext().getRouter().pushUrl({ url: 'pages/GatewaySettings' }).catch(() => {});
+            })
         }
         .width('100%')
 
@@ -177,10 +209,11 @@ struct Home {
               .fontSize(13)
               .height(34)
               .layoutWeight(1)
-              .fontColor(this.activeScene === s.key ? '#FFFFFF' : '#4C7DF0')
-              .backgroundColor(this.activeScene === s.key ? '#4C7DF0' : '#E8EEFC')
+              .fontColor(!this.remote && this.activeScene === s.key ? '#FFFFFF' : '#4C7DF0')
+              .backgroundColor(!this.remote && this.activeScene === s.key ? '#4C7DF0' : '#E8EEFC')
               .borderRadius(17)
               .margin({ left: 5, right: 5 })
+              .enabled(this.sceneEnabled)
               .onClick(() => {
                 this.runScene(s.key);
               })
@@ -189,6 +222,9 @@ struct Home {
         .width('100%')
         .margin({ top: 14 })
 
+        if (this.sceneMessage !== '') {
+          Text(this.sceneMessage).width('100%').fontSize(12).fontColor('#5A6476').margin({ top: 8 })
+        }
         if (this.alarmText !== '') {
           Row() {
             Text('🚨').fontSize(18)
@@ -219,11 +255,11 @@ struct Home {
               .margin({ top: 14, bottom: 8 })
               ForEach(g.devices, (d: DeviceState) => {
                 this.deviceCard(d)
-              }, (d: DeviceState) => d.id + ':' + d.statusText)
+              }, (d: DeviceState) => d.id + ':' + d.statusText + ':' + d.commandText + ':' + d.pending.toString())
             }
             .width('100%')
-          }, (g: RoomGroup) => g.room + ':' + g.devices.map((d: DeviceState): string => d.statusText).join('|'))
-          Text('点击卡片进入控制页 · 数据由 LocalMockAdapter 每 2 秒刷新')
+          }, (g: RoomGroup) => g.room + ':' + g.devices.map((d: DeviceState): string => d.statusText + d.commandText + d.pending.toString()).join('|'))
+          Text(this.remote ? '设备状态由网关上报' : '当前为本地设备模拟')
             .fontSize(11)
             .fontColor('#9AA3B2')
             .width('100%')

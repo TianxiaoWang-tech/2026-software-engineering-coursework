@@ -16,7 +16,9 @@ export enum AcMode {
   COOL = 'cool',
   HEAT = 'heat',
   FAN = 'fan',
-  AUTO = 'auto'
+  AUTO = 'auto',
+  DRY = 'dry',
+  OFF = 'off'
 }
 
 export enum AcFanSpeed {
@@ -66,6 +68,13 @@ export class DeviceState {
   typeName: string;
   statusText: string = '';
   online: boolean = true;
+  pending: boolean = false;
+  commandText: string = '';
+  writableCapabilities: string[] | undefined = undefined;
+  simulated: boolean = true;
+  controlEnums: Map<string, string[]> = new Map<string, string[]>();
+  minTargetTemp: number = 16;
+  maxTargetTemp: number = 30;
 
   // light
   on: boolean = false;
@@ -100,10 +109,27 @@ export class DeviceState {
     this.typeName = nameOfKind(kind);
   }
 
+  canWrite(capability: string): boolean {
+    return this.online && !this.pending &&
+      (this.writableCapabilities === undefined || this.writableCapabilities.includes(capability));
+  }
+
+  canWriteEnum(capability: string, value: string): boolean {
+    const available = this.controlEnums.get(capability);
+    return this.canWrite(capability) && (available === undefined || available.includes(value));
+  }
+
   copy(): DeviceState {
     const d: DeviceState = new DeviceState(this.id, this.name, this.kind, this.room);
     d.statusText = this.statusText;
     d.online = this.online;
+    d.pending = this.pending;
+    d.commandText = this.commandText;
+    d.writableCapabilities = this.writableCapabilities?.slice();
+    d.simulated = this.simulated;
+    d.controlEnums = new Map<string, string[]>(this.controlEnums);
+    d.minTargetTemp = this.minTargetTemp;
+    d.maxTargetTemp = this.maxTargetTemp;
     d.on = this.on;
     d.brightness = this.brightness;
     d.colorTemp = this.colorTemp;
