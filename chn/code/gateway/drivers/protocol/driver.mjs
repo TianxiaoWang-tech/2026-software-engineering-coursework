@@ -205,6 +205,7 @@ export class ProtocolDriver {
           ...process.env,
           PYTHONIOENCODING: 'utf-8',
           PYTHONUNBUFFERED: '1',
+          PYTHONDONTWRITEBYTECODE: '1',
         },
         windowsHide: true,
       });

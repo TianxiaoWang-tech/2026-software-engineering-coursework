@@ -272,7 +272,7 @@ export class GatewayClient {
       return true;
     } catch (e) {
       if (this.ws) this.drop(this.ws, e as Error);
-      throw e;
+      throw e as Error;
     }
   }
 
@@ -404,7 +404,7 @@ export class GatewayClient {
       clearTimeout(timer);
       this.pending.delete(id);
       this.drop(ws, new Error('网关发送失败'));
-      throw e;
+      throw e as Error;
     }
   }
 

@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { GatewayApp } from './app.mjs';
 import { ApiService } from './services/api.mjs';
 import { GatewayWsServer, loadTlsConfig } from './services/ws.mjs';
+import { createLocalPanel } from './services/panel.mjs';
 import { MqttBroker } from './drivers/mqtt/broker.mjs';
 import { loadMqttOptions, mqttEndpoint } from './drivers/mqtt/options.mjs';
 import { createLogger } from './core/log.mjs';
@@ -81,8 +82,8 @@ function parseArgs(argv) {
         const value = argv[++i];
         if (!value || value.startsWith('--')) throw new Error(`${a} 需要文件或目录路径`);
         if (a === '--data-dir') args.dataDir = value;
-        if (a === '--tls-key') args.keyPath = value;
-        if (a === '--tls-cert') args.certPath = value;
+        if (a === '--tls-key') args.tlsKey = value;
+        if (a === '--tls-cert') args.tlsCert = value;
         if (a === '--mqtt-host') args.mqttOptions.host = value;
         if (a === '--mqtt-port') args.mqttOptions.port = value;
         if (a === '--mqtt-ca') args.mqttOptions.caPath = value;
@@ -101,12 +102,6 @@ function parseArgs(argv) {
       case '--no-sim':
         args.sim = false;
         break;
-      case '--tls-cert':
-        args.tlsCert = argv[++i];
-        break;
-      case '--tls-key':
-        args.tlsKey = argv[++i];
-        break;
       case '--allow-insecure-lan':
         args.allowInsecureLan = true;
         break;
@@ -114,7 +109,10 @@ function parseArgs(argv) {
       case '-h':
         console.log('用法: node gateway/main.mjs [--port 8765] [--host 0.0.0.0] [--lan http://127.0.0.1:9100]');
         console.log('       [--mqtt] [--broker] [--broker-port 1883] [--log info] [--state <file>] [--no-persist] [--no-sim]');
-        console.log('       [--tls-cert <pem> --tls-key <pem>] [--allow-insecure-lan] [--gateway-id <id>]');
+        console.log('       [--data-dir <dir>] [--tls-cert <pem> --tls-key <pem>]');
+        console.log('       [--mqtt-host <host>] [--mqtt-port <port>] [--mqtt-tls] [--mqtt-ca <PEM>]');
+        console.log('       [--panel-port <port>]  # 仅 127.0.0.1 启用本地面板');
+        console.log('       [--allow-insecure-lan] [--gateway-id <id>]');
         console.log('');
         console.log('非回环监听需要设置：');
         console.log('  GATEWAY_ADMIN_PASSWORD      管理员口令，至少 12 位');
@@ -230,7 +228,7 @@ async function main() {
       gatewayId: args.gatewayId,
       mqtt: { enabled: args.mqtt, host: '127.0.0.1', port: args.brokerPort },
       keystore: {
-        file: `${process.cwd()}/.runtime/keys.json`,
+        file: join(args.dataDir, 'keys.json'),
         passphrase: args.keystorePassphrase,
       },
       accounts: args.accounts,
@@ -243,7 +241,7 @@ async function main() {
 
   await app.start({ withMqtt: args.mqtt });
 
-  const api = new ApiService({ app });
+  const api = new ApiService({ app, upgrades });
   const ws = new GatewayWsServer({
     api,
     app,
@@ -253,6 +251,8 @@ async function main() {
     tls,
   });
   const info = await ws.listen();
+  const panel = args.panelPort === undefined ? null : createLocalPanel({ api, port: args.panelPort });
+  const panelUrl = await panel?.listen();
   const scheme = info.secure ? 'wss' : 'ws';
 
   console.log('');
@@ -260,6 +260,7 @@ async function main() {
   console.log(`  设备 ${app.registry.listDevices().length} 台 / 区域 ${app.registry.listAreas().length} 个 / 适配器 ${app.adapters.list().length} 个`);
   console.log(`  WebSocket : ${scheme}://${info.host}:${info.port}${args.broker ? `  MQTT: ${args.brokerPort}` : ''}`);
   console.log(`  健康检查  : ${scheme === 'wss' ? 'https' : 'http'}://${info.host}:${info.port}/healthz`);
+  if (panelUrl) console.log(`  本地面板  : ${panelUrl}`);
   if (args.accounts.adminPassword) {
     console.log(`  管理员    : ${args.adminName} / GATEWAY_ADMIN_PASSWORD`);
     console.log('  演示账号  : 已关闭（生产/局域网模式）');

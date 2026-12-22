@@ -92,8 +92,31 @@ $signingFile = Join-Path $mobile 'signing.local.json5'
 if (-not $SkipSync -and (Test-Path -LiteralPath $signingFile -PathType Leaf)) {
   $signing = (Get-Content -LiteralPath $signingFile -Raw -Encoding utf8).Trim()
   if ($signing -notmatch '^\s*\[') { throw 'signing.local.json5 必须是 signingConfigs 数组' }
-  $profile = [regex]::new('"signingConfigs"\s*:\s*\[\s*\]').Replace(
-    $profile, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) '"signingConfigs": ' + $signing }, 1)
+  $signingUsable = $true
+  $signingMissing = ''
+  try {
+    $configs = @($signing | ConvertFrom-Json)
+    foreach ($cfg in $configs) {
+      $material = $cfg.material
+      if (-not $material) { continue }
+      foreach ($candidate in @($material.certpath, $material.profile, $material.storeFile)) {
+        if ($candidate -and -not (Test-Path -LiteralPath $candidate)) {
+          $signingUsable = $false
+          $signingMissing = $candidate
+          break
+        }
+      }
+      if (-not $signingUsable) { break }
+    }
+  } catch {
+    $signingUsable = $false
+  }
+  if ($signingUsable) {
+    $profile = [regex]::new('"signingConfigs"\s*:\s*\[\s*\]').Replace(
+      $profile, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) '"signingConfigs": ' + $signing }, 1)
+  } else {
+    Write-Host "    签名配置不可用（缺少: $signingMissing），本次构建为 unsigned" -ForegroundColor Yellow
+  }
 }
 if ($Version) {
   if ($Version -notmatch '^\d+(\.\d+){0,2}(\(\d+\))?$') { throw 'SDK 版本格式不正确，请使用 DevEco 生成的值' }
@@ -101,9 +124,7 @@ if ($Version) {
   if ($profile -notmatch $versionPattern) { throw '未找到可覆盖的 SDK 版本。请在 DevEco 中配置产品' }
   $profile = [regex]::Replace($profile, $versionPattern, ('${name}' + $Version + '"'))
 }
-if ($Version -or (-not $SkipSync -and (Test-Path -LiteralPath $signingFile -PathType Leaf))) {
-  Set-Content -LiteralPath $profilePath -Value $profile -Encoding utf8 -NoNewline
-}
+Set-Content -LiteralPath $profilePath -Value $profile -Encoding utf8 -NoNewline
 Set-Content -LiteralPath (Join-Path $proj 'local.properties') -Value ("sdk.dir=" + $sdk.Replace('\', '/')) -Encoding utf8
 
 # 4. 构建

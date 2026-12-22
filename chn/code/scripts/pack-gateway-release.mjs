@@ -12,11 +12,14 @@ if (!Number.isSafeInteger(release) || release <= 0 || !privateKeyPath || !output
 const key = createPrivateKey(readFileSync(privateKeyPath));
 if (key.asymmetricKeyType !== 'ed25519') throw new Error('升级签名需要 Ed25519 私钥');
 const root = fileURLToPath(new URL('../gateway', import.meta.url));
+const RELEASE_FILE = /\.(?:mjs|js|json|html|css)$/;
 const files = {};
 for (const file of readdirSync(root, { recursive: true, withFileTypes: true })) {
-  if (!file.isFile()) continue;
+  if (!file.isFile() || !RELEASE_FILE.test(file.name)) continue;
   const location = join(file.parentPath ?? file.path, file.name);
-  const name = 'gateway/' + location.slice(root.length + 1).replaceAll('\\', '/');
+  const relativePath = location.slice(root.length + 1).replaceAll('\\', '/');
+  if (relativePath.split('/').includes('__pycache__')) continue;
+  const name = 'gateway/' + relativePath;
   files[name] = readFileSync(location, 'utf8');
 }
 const payload = Buffer.from(JSON.stringify({ release, files }));

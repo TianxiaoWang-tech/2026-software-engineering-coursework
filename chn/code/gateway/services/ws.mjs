@@ -461,7 +461,7 @@ export class GatewayWsServer extends EventEmitter {
 /** 解析 tls 配置：证书文件存在才启用 */
 export function loadTlsConfig({ keyPath, certPath }) {
   if (!keyPath && !certPath) return null;
-  if (!keyPath || !certPath) throw new Error('TLS 证书和私钥必须同时配置');
+  if (!keyPath || !certPath) throw new Error('TLS 证书和私钥必须同时配置：--tls-key 和 --tls-cert 必须同时指定');
   return {
     key: fs.readFileSync(keyPath),
     cert: fs.readFileSync(certPath),
