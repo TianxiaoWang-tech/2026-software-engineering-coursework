@@ -86,6 +86,26 @@ test('Registry: 登记设备并为每个能力生成实体', () => {
   assert.equal(reg.getState(dev.id).switch, false);
 });
 
+test('Registry: 设备实体索引保持状态同步，移除后可用新能力重新接入', () => {
+  const { reg } = makeRegistry();
+  reg.addArea({ id: 'living', name: '客厅' });
+  const { id } = reg.addDevice(lightDescriptor());
+  reg.addDevice(lightDescriptor({ id: 'other' }));
+  const entities = reg.entitiesOf(id);
+  assert.deepEqual(entities.map(e => e.capability), ['switch', 'brightness']);
+  reg.setState(id, { switch: true });
+  assert.equal(entities[0].value, true);
+  entities.pop();
+  assert.deepEqual(reg.snapshot().states[id], { switch: true, brightness: 1 });
+
+  reg.removeDevice(id);
+  assert.deepEqual(reg.entitiesOf(id), []);
+  assert.equal(reg.entities.has(entityIdOf(id, 'brightness')), false);
+  assert.deepEqual(reg.getState('other'), { switch: false, brightness: 1 });
+  reg.addDevice(lightDescriptor({ capabilities: [{ kind: 'switch', valueType: 'boolean' }] }));
+  assert.deepEqual(reg.getState(id), { switch: false });
+});
+
 test('Registry: 重复设备 ID 被拒绝', () => {
   const { reg } = makeRegistry();
   reg.addArea({ id: 'living', name: '客厅' });

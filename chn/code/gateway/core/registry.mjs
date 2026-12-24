@@ -16,6 +16,9 @@ export const DEFAULT_OFFLINE_MS = 90 * 1000;        // FR-1.7：90 秒离线
 export const entityIdOf = (deviceId, capability) => `${deviceId}#${capability}`;
 
 export class Registry {
+  // 与 entities 共用实体对象，状态变更无需同步两份数据。
+  #entitiesByDevice = new Map();
+
   /**
    * @param {{bus: import('./bus.mjs').EventBus, logger?: any, now?: () => number,
    *          offlineTimeoutMs?: number, staleMs?: number}} deps
@@ -85,9 +88,13 @@ export class Registry {
     };
     this.devices.set(record.id, record);
 
+    const group = new Map();
+    this.#entitiesByDevice.set(record.id, group);
     for (const cap of record.capabilities) {
       const eid = entityIdOf(record.id, cap.kind);
-      this.entities.set(eid, {
+      const previous = this.entities.get(eid);
+      if (previous) this.#entitiesByDevice.get(previous.deviceId).delete(eid);
+      const entity = {
         id: eid,
         deviceId: record.id,
         capability: cap.kind,
@@ -95,7 +102,9 @@ export class Registry {
         value: defaultValueOf(cap),
         updatedAt: this.now(),
         staleAfterMs: this.staleMs,
-      });
+      };
+      this.entities.set(eid, entity);
+      group.set(eid, entity);
     }
 
     this.bus.emit('device_added', { deviceId: record.id });
@@ -130,16 +139,16 @@ export class Registry {
     this.getDevice(deviceId);
     this.devices.delete(deviceId);
     this.environment.delete(deviceId);
-    for (const [eid, e] of this.entities) {
-      if (e.deviceId === deviceId) this.entities.delete(eid);
-    }
+    for (const eid of this.#entitiesByDevice.get(deviceId).keys()) this.entities.delete(eid);
+    this.#entitiesByDevice.delete(deviceId);
     this.bus.emit('device_removed', { deviceId });
   }
 
   /* ---------------------------- 实体与状态 ---------------------------- */
 
   entitiesOf(deviceId) {
-    return [...this.entities.values()].filter((e) => e.deviceId === deviceId);
+    const group = this.#entitiesByDevice.get(deviceId);
+    return group ? [...group.values()] : [];
   }
 
   getEntity(entityId) {
