@@ -4,8 +4,10 @@
  */
 
 import { router } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { gateway } from '../net/GatewayClient';
 import { promptAction } from '@kit.ArkUI';
+import { ensureBundledCa } from '../net/pki';
 
 @Entry
 @Component
@@ -14,9 +16,11 @@ struct LoginPage {
   @State port: string = '8765';
   @State user: string = 'admin';
   @State password: string = '';
+  @State useTls: boolean = false;
   @State busy: boolean = false;
   @State status: string = '未连接';
   @State showDemoAccounts: boolean = false;
+  private caPath: string = '';
 
   @Builder
   accountRow(label: string, name: string, pwd: string, desc: string, color: string) {
@@ -48,6 +52,12 @@ struct LoginPage {
     PersistentStorage.persistProp('gatewayPort', '8765');
     this.host = AppStorage.get<string>('gatewayHost') ?? '';
     this.port = AppStorage.get<string>('gatewayPort') ?? '8765';
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      this.caPath = ensureBundledCa(ctx);
+    } catch (e) {
+      this.caPath = '';
+    }
   }
 
   async doLogin(): Promise<void> {
@@ -61,9 +71,10 @@ struct LoginPage {
       if (!match || !/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
         throw new Error('请输入网关主机名或 ws:// / wss:// 地址和有效端口');
       }
-      const scheme = (match[1] ?? 'ws').toLowerCase();
+      const scheme = (match[1] ?? (this.useTls ? 'wss' : 'ws')).toLowerCase();
       const url = `${scheme}://${match[2]}:${port}`;
-      const ok = await gateway.signIn(url, this.user, this.password);
+      const caPath = scheme === 'wss' ? this.caPath : '';
+      const ok = await gateway.signIn(url, this.user, this.password, caPath);
       if (ok) {
         AppStorage.setOrCreate<string>('gatewayHost', address);
         AppStorage.setOrCreate<string>('gatewayPort', port);
@@ -128,6 +139,23 @@ struct LoginPage {
             .width('100%').height(44)
             .type(InputType.Password)
             .onChange((v: string) => (this.password = v))
+
+          Row({ space: 10 }) {
+            Column({ space: 3 }) {
+              Text('使用 TLS（wss://）').fontSize(13).fontColor('#1F2937')
+              Text(`${this.useTls ? 'wss' : 'ws'}://${this.host.trim().length > 0 ? this.host.trim() : '网关地址'}:${this.port.trim().length > 0 ? this.port.trim() : '端口'}`)
+                .fontSize(10).fontColor('#7B8494')
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.useTls })
+              .onChange((on: boolean) => (this.useTls = on))
+          }
+          .width('100%')
+          .padding(12)
+          .backgroundColor('#F7F9FD')
+          .borderRadius(12)
 
           Button(this.busy ? '连接中…' : '连接并登录')
             .width('100%')

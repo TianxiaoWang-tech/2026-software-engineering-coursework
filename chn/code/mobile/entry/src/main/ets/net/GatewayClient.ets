@@ -74,6 +74,7 @@ interface LoginConnection {
   url: string;
   name: string;
   password: string;
+  caPath: string;
 }
 
 type GatewayEventListener = (event: string, data: Object) => void;
@@ -151,8 +152,8 @@ export class GatewayClient {
     return this.displayName;
   }
 
-  /** 连接并完成密钥协商；成功后所有报文均为密文 */
-  connect(url: string): Promise<void> {
+  /** 连接并完成密钥协商；成功后所有报文均为密文。caPath 非空时用作自签/私有 CA（wss） */
+  connect(url: string, caPath: string = ''): Promise<void> {
     if (this.ws) this.drop(this.ws, new Error('已切换网关连接'), false);
     return new Promise<void>((resolve, reject) => {
       this.lastEventSeq = 0;
@@ -193,9 +194,17 @@ export class GatewayClient {
         this.drop(ws, new Error('网关连接已断开'));
       });
 
-      ws.connect(url, (err: BusinessError) => {
-        if (err) this.drop(ws, new Error(`连接失败: ${err.code} ${err.message}`));
-      });
+      if (caPath !== '') {
+        // wss + 自签/私有 CA：caPath 是应用沙箱内的 PEM 证书路径（API 11+）
+        const opts: webSocket.WebSocketRequestOptions = { caPath: caPath };
+        ws.connect(url, opts, (err: BusinessError) => {
+          if (err) this.drop(ws, new Error(`连接失败: ${err.code} ${err.message}`));
+        });
+      } else {
+        ws.connect(url, (err: BusinessError) => {
+          if (err) this.drop(ws, new Error(`连接失败: ${err.code} ${err.message}`));
+        });
+      }
     });
   }
 
@@ -240,7 +249,7 @@ export class GatewayClient {
     const connection = this.connection;
     if (!connection) return;
     try {
-      await this.connect(connection.url);
+      await this.connect(connection.url, connection.caPath);
       if (this.connection !== connection) return;
       if (!await this.login(connection.name, connection.password)) {
         this.connection = null;
@@ -257,17 +266,17 @@ export class GatewayClient {
     }
   }
 
-  async signIn(url: string, name: string, password: string): Promise<boolean> {
+  async signIn(url: string, name: string, password: string, caPath: string = ''): Promise<boolean> {
     this.connection = null;
     clearTimeout(this.retryTimer);
     this.retryTimer = -1;
     try {
-      await this.connect(url);
+      await this.connect(url, caPath);
       if (!await this.login(name, password)) {
         if (this.ws) this.drop(this.ws, new Error('用户名或口令错误'));
         return false;
       }
-      this.connection = { url: url, name: name, password: password };
+      this.connection = { url: url, name: name, password: password, caPath: caPath };
       this.retryDelay = 1000;
       return true;
     } catch (e) {
