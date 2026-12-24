@@ -223,31 +223,39 @@ export class GatewayService {
   async refresh(gatewayId, { restoreRemoved = false } = {}) {
     const gateway = this.get(gatewayId);
     const descriptors = await gateway.driver.refresh();
-    const allIds = descriptors.map((d) => d.id);
+    const allIds = new Set(descriptors.map((d) => d.id));
     const selected = Array.isArray(gateway.selectedDeviceIds)
-      ? gateway.selectedDeviceIds.filter((id) => allIds.includes(id))
-      : allIds;
+      ? gateway.selectedDeviceIds.filter((id) => allIds.has(id))
+      : [...allIds];
     gateway.selectedDeviceIds = selected;
     if (restoreRemoved) this.clearRemoved(selected);
     const nextIds = new Set(selected);
 
-    gateway.deviceIds = [...new Set(gateway.deviceIds)];
-    for (const deviceId of [...gateway.deviceIds]) {
-      if (!nextIds.has(deviceId)) {
+    const removed = new Set();
+    try {
+      for (const deviceId of new Set(gateway.deviceIds)) {
+        if (nextIds.has(deviceId)) continue;
         const device = this.registry.devices.get(deviceId);
         if (device && device.driver === gateway.driver.id) {
           await this.devices.removeDevice(deviceId);
         }
-        gateway.deviceIds = gateway.deviceIds.filter((id) => id !== deviceId);
+        removed.add(deviceId);
       }
+    } finally {
+      // 批量更新清单，移除中途失败时也保留已完成的进度。
+      gateway.deviceIds = [...new Set(gateway.deviceIds)].filter((id) => !removed.has(id));
     }
 
+    const attached = new Set(gateway.deviceIds);
     for (const descriptor of descriptors) {
       if (!nextIds.has(descriptor.id)) continue;
       if (this.registry.hasDevice(descriptor.id)) continue;
       try {
         const record = await this.addDescriptor(descriptor);
-        if (record && !gateway.deviceIds.includes(record.id)) gateway.deviceIds.push(record.id);
+        if (record && !attached.has(record.id)) {
+          attached.add(record.id);
+          gateway.deviceIds.push(record.id);
+        }
       } catch (err) {
         this.logger?.warn(`gateway ${gatewayId} refresh add failed ${descriptor.id}: ${err.message}`);
       }
