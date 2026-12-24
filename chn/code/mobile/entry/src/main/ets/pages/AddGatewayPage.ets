@@ -175,8 +175,8 @@ struct AddGatewayPage {
         .fontSize(12)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.selectedDriver === d.id ? '#FFFFFF' : '#4C7DF0')
-      if (d.library !== undefined && d.library.length > 0) {
-        Text(d.library)
+      if (d.library !== undefined && d.library !== null && d.library.length > 0) {
+        Text(d.library ?? '')
           .fontSize(9)
           .fontColor(this.selectedDriver === d.id ? '#E8EEFC' : '#8A94A6')
       }

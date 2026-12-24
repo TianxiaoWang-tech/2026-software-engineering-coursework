@@ -94,7 +94,7 @@ export interface GatewayDriverManifest {
   protocol: string;
   kind: string;
   source: string;
-  library?: string;
+  library?: string | null;
   configSchema: GatewayDriverConfigField[];
 }
 

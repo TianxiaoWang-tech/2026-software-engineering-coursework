@@ -90,11 +90,17 @@ node simulator\vendor-gree.mjs
 node --test tests/gree-emulator.test.mjs
 ```
 
-## TLS / 自签证书登录（默认启用）
+## TLS / 自签证书登录（可选，`-Tls` 开启）
 
-`start-all.ps1` 现在默认启动 TLS 中心网关（`wss://`）：
+`start-all.ps1` 默认仍是明文 `ws://`，App 不需要打开 TLS 开关即可直接使用。需要使用 TLS 时加 `-Tls`：
 
-1. 若 `.runtime\tls` 下没有证书，脚本会自动运行 `scripts\gen-tls.ps1` 生成 CA 与服务器证书；
+```powershell
+.\start-all.ps1 -Tls
+```
+
+启用 `-Tls` 后脚本会自动：
+
+1. 若 `.runtime\tls` 下没有证书，自动运行 `scripts\gen-tls.ps1` 生成 CA 与服务器证书；
 2. 自动把当前局域网 IP、`10.0.2.2`、`127.0.0.1`、`localhost` 写入证书 SAN；
 3. 自动把 CA 复制到 `mobile\entry\src\main\resources\rawfile\ca.pem`；
 4. 若内置 CA 发生变化，自动重新运行 `scripts\build-hap.ps1` 生成新的 HAP；
@@ -103,10 +109,10 @@ node --test tests/gree-emulator.test.mjs
 常用选项：
 
 ```powershell
-.\start-all.ps1                 # 默认：TLS/wss + 全部设备网关
-.\start-all.ps1 -NoTls          # 退回明文 ws://（不生成/不使用证书）
-.\start-all.ps1 -RegenTls       # 重新生成 CA/服务器证书，并自动重建 HAP
-.\start-all.ps1 -NoBuildHap     # CA 变化时只提示、不自动构建 HAP
+.\start-all.ps1                     # 默认：明文 ws:// + 全部设备网关（App 无需开 TLS）
+.\start-all.ps1 -Tls                # TLS/wss + 全部设备网关
+.\start-all.ps1 -Tls -RegenTls      # 重新生成 CA/服务器证书，并自动重建 HAP
+.\start-all.ps1 -Tls -NoBuildHap    # CA 变化时只提示、不自动构建 HAP
 ```
 
 如果使用 `GATEWAY_ADMIN_PASSWORD` 关闭演示账号并启用自定义管理员口令，非回环 TLS 同时要求：
@@ -114,12 +120,12 @@ node --test tests/gree-emulator.test.mjs
 ```powershell
 $env:GATEWAY_ADMIN_PASSWORD = '<至少12位管理员口令>'
 $env:GATEWAY_KEYSTORE_PASSPHRASE = '<至少12位且不同于管理员口令>'
-.\start-all.ps1
+.\start-all.ps1 -Tls
 ```
 
 TLS 登录排查顺序：
 
-1. 看启动输出中的 `网关地址` 是否为 `wss://...`；旧的非 TLS 网关需要先 `.\stop-all.ps1` 再重新启动；
+1. 看启动输出中的 `网关地址` 是否为 `wss://...`；只有 `-Tls` 启动才是 wss；
 2. 看启动输出中的 `TLS 已启用` 和 SAN 是否包含 App 填写的 IP；
 3. 若脚本刚提示“内置 CA 已更新并重建 HAP”，需要把最新 `build-output\entry-default-unsigned.hap` 重新安装到设备；
 4. App 登录页打开“使用 TLS（wss://）”，地址填 `10.0.2.2`（模拟器）或局域网 IP（真机），建议不要带 `ws://`；

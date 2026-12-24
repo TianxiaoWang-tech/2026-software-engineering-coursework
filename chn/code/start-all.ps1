@@ -1,12 +1,12 @@
-﻿# 一键启动：局域网模拟器 + 独立灯光设备 + 格力协议模拟网关 + 中心网关（默认 TLS/wss）
+﻿# 一键启动：局域网模拟器 + 独立灯光设备 + 格力协议模拟网关 + 中心网关
 # 用法：
-#   .\start-all.ps1
-#   .\start-all.ps1 -ResetState          # 清空网关持久化状态（成员/ACL/网关等）
-#   .\start-all.ps1 -NoBrowser           # 不自动打开调试网页
-#   .\start-all.ps1 -NoGree              # 不启动格力协议模拟网关
-#   .\start-all.ps1 -NoTls               # 退回明文 ws://（不生成/不使用 TLS 证书）
-#   .\start-all.ps1 -RegenTls            # 重新生成自签 CA 和服务器证书并自动重建 HAP
-#   .\start-all.ps1 -NoBuildHap          # CA 变化时跳过自动构建 HAP
+#   .\start-all.ps1                     # 默认明文 ws://，App 无需打开 TLS 开关
+#   .\start-all.ps1 -Tls                # 启用 TLS/wss（自动生成证书、同步 CA、必要时重建 HAP）
+#   .\start-all.ps1 -Tls -RegenTls      # 重新生成自签 CA 和服务器证书并自动重建 HAP
+#   .\start-all.ps1 -Tls -NoBuildHap    # CA 变化时跳过自动构建 HAP
+#   .\start-all.ps1 -ResetState         # 清空网关持久化状态（成员/ACL/网关等）
+#   .\start-all.ps1 -NoBrowser          # 不自动打开调试网页
+#   .\start-all.ps1 -NoGree             # 不启动格力协议模拟网关
 #   .\start-all.ps1 -SimPort 9100 -DevicePort 9101 -GatewayPort 8765
 
 param(
@@ -16,6 +16,7 @@ param(
   [switch]$ResetState,
   [switch]$NoBrowser,
   [switch]$NoGree,
+  [switch]$Tls,
   [switch]$NoTls,
   [switch]$RegenTls,
   [switch]$NoBuildHap
@@ -111,7 +112,7 @@ if (-not $NoGree -and (Test-UdpPort 7000)) {
 }
 
 $lanIp = Get-LanIp
-$tlsEnabled = -not $NoTls
+$tlsEnabled = ($Tls -or $RegenTls) -and -not $NoTls
 $tlsCert = ''
 $tlsKey = ''
 $tlsSan = ''
@@ -146,7 +147,7 @@ if ($tlsEnabled) {
       Pop-Location
     }
     if (-not (Test-Path -LiteralPath $tlsCert) -or -not (Test-Path -LiteralPath $tlsKey) -or -not (Test-Path -LiteralPath $tlsCa)) {
-      throw 'TLS 证书生成失败，请检查 scripts\gen-tls.ps1、OpenSSL 路径，或使用 -NoTls 退回明文模式。'
+      throw 'TLS 证书生成失败，请检查 scripts\gen-tls.ps1、OpenSSL 路径，或不带 -Tls 以明文模式启动。'
     }
   } elseif (Test-Path -LiteralPath $tlsCa) {
     $runtimeHash = (Get-FileHash -LiteralPath $tlsCa -Algorithm SHA256).Hash
@@ -188,7 +189,7 @@ if ($tlsEnabled) {
   }
   Write-Host "TLS 已启用: .runtime\tls\server.crt (SAN: $tlsSan)"
 } else {
-  Write-Host 'TLS 已关闭 (-NoTls)，使用明文 ws://'
+  Write-Host 'TLS 未启用（默认明文 ws://；需要 TLS 请加 -Tls）'
 }
 
 Write-Host "启动模拟网关 (端口 $SimPort) ..."
