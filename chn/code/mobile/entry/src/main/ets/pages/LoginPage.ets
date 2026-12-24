@@ -60,6 +60,16 @@ struct LoginPage {
     }
   }
 
+  private cleanHost(): string {
+    return this.host.trim().replace(/^(?:wss?):\/\//i, '').replace(/\/$/, '');
+  }
+
+  private displayScheme(): string {
+    if (this.useTls) return 'wss';
+    const match = /^(wss?):\/\//i.exec(this.host.trim());
+    return match ? match[1].toLowerCase() : 'ws';
+  }
+
   async doLogin(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
@@ -71,7 +81,8 @@ struct LoginPage {
       if (!match || !/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
         throw new Error('请输入网关主机名或 ws:// / wss:// 地址和有效端口');
       }
-      const scheme = (match[1] ?? (this.useTls ? 'wss' : 'ws')).toLowerCase();
+      // TLS 开关优先：即使历史保存的网关地址里带 ws://，打开开关也必须走 wss://
+      const scheme = this.useTls ? 'wss' : (match[1] ?? 'ws').toLowerCase();
       const url = `${scheme}://${match[2]}:${port}`;
       const caPath = scheme === 'wss' ? this.caPath : '';
       const ok = await gateway.signIn(url, this.user, this.password, caPath);
@@ -143,7 +154,7 @@ struct LoginPage {
           Row({ space: 10 }) {
             Column({ space: 3 }) {
               Text('使用 TLS（wss://）').fontSize(13).fontColor('#1F2937')
-              Text(`${this.useTls ? 'wss' : 'ws'}://${this.host.trim().length > 0 ? this.host.trim() : '网关地址'}:${this.port.trim().length > 0 ? this.port.trim() : '端口'}`)
+              Text(`${this.displayScheme()}://${this.cleanHost().length > 0 ? this.cleanHost() : '网关地址'}:${this.port.trim().length > 0 ? this.port.trim() : '端口'}`)
                 .fontSize(10).fontColor('#7B8494')
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             }

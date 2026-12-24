@@ -92,24 +92,33 @@ node --test tests/gree-emulator.test.mjs
 
 ## TLS / 自签证书登录（可选）
 
-App 登录页已支持“使用 TLS（wss://）”开关，并内置了 `resources/rawfile/ca.pem` 作为演示 CA。使用自签证书时：
+App 登录页已支持“使用 TLS（wss://）”开关，并内置了 `resources/rawfile/ca.pem` 作为演示 CA。**只打开 App 的 TLS 开关不够，中心网关也必须以 TLS 启动，且证书 CA 必须与 App 内置 CA 一致**。使用自签证书时：
 
 ```powershell
+# 在 chn\code 目录执行
 # 1. 生成演示 CA 与服务器证书，并把 CA 复制到 mobile/.../rawfile/ca.pem
-powershell -ExecutionPolicy Bypass -File scripts\gen-tls.ps1
-
-# 真机需要把局域网 IP 加进 SAN
+#    注意：默认 SAN 只有 10.0.2.2/127.0.0.1/localhost；真机需要把局域网 IP 加进 SAN
 powershell -ExecutionPolicy Bypass -File scripts\gen-tls.ps1 -San "IP:10.0.2.2,IP:127.0.0.1,IP:192.168.1.50,DNS:localhost"
 
-# 2. 以 TLS 启动中心网关（非回环需要设置管理员口令与密钥库口令）
+# 2. 重新构建 HAP（必须！新 CA 才会被打进 App），安装后登录页打开“使用 TLS（wss://）”
+powershell -ExecutionPolicy Bypass -File scripts\build-hap.ps1
+
+# 3. 停止原来的 start-all 非 TLS 网关，设置环境变量并以 TLS 启动中心网关
 $env:GATEWAY_ADMIN_PASSWORD = '<至少12位管理员口令>'
 $env:GATEWAY_KEYSTORE_PASSPHRASE = '<至少12位且与管理员口令不同>'
 node gateway/main.mjs --host 0.0.0.0 --port 8765 `
-  --tls-cert .runtime\tls\server.crt --tls-key .runtime\tls\server.key --data-dir .runtime
-
-# 3. 重新构建 HAP，安装后在登录页打开“使用 TLS（wss://）”
-powershell -ExecutionPolicy Bypass -File scripts\build-hap.ps1
+  --lan http://127.0.0.1:9100 --lan http://127.0.0.1:9101 --gree 127.0.0.1 `
+  --tls-cert .runtime\tls\server.crt --tls-key .runtime\tls\server.key `
+  --data-dir .runtime --no-sim
 ```
+
+TLS 登录排查顺序：
+
+1. 当前网关进程必须带 `--tls-cert/--tls-key`，不能是 `start-all.ps1` 默认的明文 `--allow-insecure-lan`；
+2. `.runtime\tls\server.crt`、`server.key` 必须存在；
+3. 证书 SAN 必须包含 App 填写的网关 IP/主机名；
+4. 重新生成 CA 后必须重新构建并安装 HAP（`rawfile/ca.pem` 才会更新）；
+5. App 登录页打开“使用 TLS（wss://）”，地址填 `10.0.2.2`（模拟器）或局域网 IP（真机），不要带 `ws://`。
 
 说明：`gen-tls.ps1` 默认用 Git 自带的 `C:\Program Files\Git\usr\bin\openssl.exe`，可用 `-OpenSsl` 指定其他路径；重新生成 CA 后需要重新构建 HAP 才会更新内置 CA。
 
