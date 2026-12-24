@@ -1,9 +1,12 @@
-﻿# 一键启动：局域网模拟器 + 独立灯光设备 + 格力协议模拟网关 + 中心网关
+﻿# 一键启动：局域网模拟器 + 独立灯光设备 + 格力协议模拟网关 + 中心网关（默认 TLS/wss）
 # 用法：
 #   .\start-all.ps1
 #   .\start-all.ps1 -ResetState          # 清空网关持久化状态（成员/ACL/网关等）
 #   .\start-all.ps1 -NoBrowser           # 不自动打开调试网页
 #   .\start-all.ps1 -NoGree              # 不启动格力协议模拟网关
+#   .\start-all.ps1 -NoTls               # 退回明文 ws://（不生成/不使用 TLS 证书）
+#   .\start-all.ps1 -RegenTls            # 重新生成自签 CA 和服务器证书并自动重建 HAP
+#   .\start-all.ps1 -NoBuildHap          # CA 变化时跳过自动构建 HAP
 #   .\start-all.ps1 -SimPort 9100 -DevicePort 9101 -GatewayPort 8765
 
 param(
@@ -12,7 +15,10 @@ param(
   [int]$GatewayPort = 8765,
   [switch]$ResetState,
   [switch]$NoBrowser,
-  [switch]$NoGree
+  [switch]$NoGree,
+  [switch]$NoTls,
+  [switch]$RegenTls,
+  [switch]$NoBuildHap
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -104,6 +110,87 @@ if (-not $NoGree -and (Test-UdpPort 7000)) {
   throw "UDP 端口 7000 已被占用（格力模拟协议默认端口），请先关闭占用进程。"
 }
 
+$lanIp = Get-LanIp
+$tlsEnabled = -not $NoTls
+$tlsCert = ''
+$tlsKey = ''
+$tlsSan = ''
+if ($tlsEnabled) {
+  $tlsDir = Join-Path $Runtime 'tls'
+  $tlsCert = Join-Path $tlsDir 'server.crt'
+  $tlsKey = Join-Path $tlsDir 'server.key'
+  $tlsCa = Join-Path $tlsDir 'ca.pem'
+  $rawCaDir = Join-Path $Root 'mobile\entry\src\main\resources\rawfile'
+  $rawCa = Join-Path $rawCaDir 'ca.pem'
+  $sanParts = @('IP:10.0.2.2', 'IP:127.0.0.1', 'DNS:localhost')
+  if ($lanIp -and $lanIp -ne 'localhost' -and $lanIp -notmatch '^127\.') {
+    $lanEntry = "IP:$lanIp"
+    if ($sanParts -notcontains $lanEntry) { $sanParts += $lanEntry }
+  }
+  $tlsSan = $sanParts -join ','
+
+  $oldRawHash = if (Test-Path -LiteralPath $rawCa) {
+    (Get-FileHash -LiteralPath $rawCa -Algorithm SHA256).Hash
+  } else {
+    ''
+  }
+  $needCert = $RegenTls -or -not (Test-Path -LiteralPath $tlsCert) -or -not (Test-Path -LiteralPath $tlsKey) -or -not (Test-Path -LiteralPath $tlsCa)
+  if ($needCert) {
+    Write-Host "生成 TLS 证书 (SAN: $tlsSan) ..."
+    Push-Location $Root
+    try {
+      $genArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'scripts\gen-tls.ps1'), '-OutDir', $tlsDir, '-San', $tlsSan)
+      if ($RegenTls) { $genArgs += '-Force' }
+      & powershell @genArgs
+    } finally {
+      Pop-Location
+    }
+    if (-not (Test-Path -LiteralPath $tlsCert) -or -not (Test-Path -LiteralPath $tlsKey) -or -not (Test-Path -LiteralPath $tlsCa)) {
+      throw 'TLS 证书生成失败，请检查 scripts\gen-tls.ps1、OpenSSL 路径，或使用 -NoTls 退回明文模式。'
+    }
+  } elseif (Test-Path -LiteralPath $tlsCa) {
+    $runtimeHash = (Get-FileHash -LiteralPath $tlsCa -Algorithm SHA256).Hash
+    if ((Test-Path -LiteralPath $rawCa) -and ((Get-FileHash -LiteralPath $rawCa -Algorithm SHA256).Hash -ne $runtimeHash)) {
+      New-Item -ItemType Directory -Force -Path $rawCaDir | Out-Null
+      Copy-Item -LiteralPath $tlsCa -Destination $rawCa -Force
+    }
+  }
+
+  $newRawHash = if (Test-Path -LiteralPath $rawCa) {
+    (Get-FileHash -LiteralPath $rawCa -Algorithm SHA256).Hash
+  } else {
+    ''
+  }
+  $caUpdated = ($oldRawHash -ne $newRawHash)
+  if ($caUpdated -and -not $NoBuildHap) {
+    Write-Host 'App 内置 CA 已更新，自动重新构建 HAP ...'
+    try {
+      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'scripts\build-hap.ps1') -BuildDir 'D:\homecontrol'
+      if ($LASTEXITCODE -ne 0) {
+        Write-Host 'HAP 自动构建失败；请手动运行 scripts\build-hap.ps1 并安装新 HAP。' -ForegroundColor Yellow
+      }
+    } catch {
+      Write-Host 'HAP 自动构建失败；请手动运行 scripts\build-hap.ps1 并安装新 HAP。' -ForegroundColor Yellow
+    }
+  } elseif ($caUpdated -and $NoBuildHap) {
+    Write-Host '内置 CA 已更新但跳过了 HAP 构建 (-NoBuildHap)，请手动重新构建并安装 HAP。' -ForegroundColor Yellow
+  }
+
+  if ($env:GATEWAY_ADMIN_PASSWORD) {
+    $adminPwd = $env:GATEWAY_ADMIN_PASSWORD
+    $ksPwd = $env:GATEWAY_KEYSTORE_PASSPHRASE
+    if ($adminPwd.Trim().Length -lt 12) {
+      throw '设置了 GATEWAY_ADMIN_PASSWORD 时，非回环 TLS 要求口令至少 12 位。'
+    }
+    if (-not $ksPwd -or $ksPwd.Length -lt 12 -or $ksPwd -eq 'home-control-dev' -or $ksPwd -eq $adminPwd) {
+      throw '设置了管理员口令时，还需要设置 GATEWAY_KEYSTORE_PASSPHRASE（至少 12 位且不同于管理员口令）。'
+    }
+  }
+  Write-Host "TLS 已启用: .runtime\tls\server.crt (SAN: $tlsSan)"
+} else {
+  Write-Host 'TLS 已关闭 (-NoTls)，使用明文 ws://'
+}
+
 Write-Host "启动模拟网关 (端口 $SimPort) ..."
 $simArgs = @('simulator/run.mjs', '--host', '0.0.0.0', '--port', "$SimPort")
 $sim = Start-Process -FilePath $node -ArgumentList $simArgs -WorkingDirectory $Root -PassThru -WindowStyle Normal
@@ -183,9 +270,15 @@ $gwArgs = @(
   '--port', "$GatewayPort",
   '--lan', "http://127.0.0.1:$SimPort",
   '--lan', "http://127.0.0.1:$DevicePort",
-  '--allow-insecure-lan',
   '--no-sim'
 )
+if ($tlsEnabled) {
+  $gwArgs += @('--tls-cert', $tlsCert, '--tls-key', $tlsKey)
+  # 未设置管理员口令时保留演示账号（TLS 已加密传输）
+  if (-not $env:GATEWAY_ADMIN_PASSWORD) { $gwArgs += '--allow-insecure-lan' }
+} else {
+  $gwArgs += '--allow-insecure-lan'
+}
 if ($greeReady) {
   $gwArgs += @('--gree', '127.0.0.1')
 }
@@ -213,11 +306,12 @@ $pids = @{
   simPort = $SimPort
   devicePort = $DevicePort
   gatewayPort = $GatewayPort
+  tls = $tlsEnabled
   startedAt = (Get-Date).ToString('o')
 }
 $pids | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Runtime 'pids.json') -Encoding utf8
 
-$lanIp = Get-LanIp
+$gatewayScheme = if ($tlsEnabled) { 'wss' } else { 'ws' }
 Write-Host ''
 Write-Host '==============================================' -ForegroundColor Cyan
 Write-Host '  智能家居演示环境已启动' -ForegroundColor Cyan
@@ -228,11 +322,25 @@ if ($greeReady) {
   Write-Host "  格力模拟 : UDP 127.0.0.1:7000（日志 .runtime\gree-emulator.log）"
 }
 Write-Host "  局域网   : http://$lanIp`:$SimPort/"
-Write-Host "  网关地址 : ws://$lanIp`:$GatewayPort"
+Write-Host "  网关地址 : ${gatewayScheme}://$lanIp`:$GatewayPort"
+if ($tlsEnabled) {
+  Write-Host "  TLS      : 已启用（证书 .runtime\tls\server.crt，SAN 含 $lanIp / 10.0.2.2）"
+  Write-Host '  App 登录 : 打开“使用 TLS（wss://）”，地址填上面局域网 IP（模拟器可填 10.0.2.2）'
+} else {
+  Write-Host '  TLS      : 未启用（App 关闭 TLS 开关，使用 ws://）'
+}
 Write-Host ''
-Write-Host '  App 账号 :'
-Write-Host '    管理员    admin  / admin12345'
-Write-Host '    普通用户  member / member12345'
+if ($env:GATEWAY_ADMIN_PASSWORD) {
+  $adminName = if ($env:GATEWAY_ADMIN_NAME) { $env:GATEWAY_ADMIN_NAME } else { 'admin' }
+  Write-Host '  App 账号 :'
+  Write-Host "    管理员    $adminName / GATEWAY_ADMIN_PASSWORD"
+  Write-Host '    演示账号  已关闭（设置了 GATEWAY_ADMIN_PASSWORD）'
+} else {
+  Write-Host '  App 账号 :'
+  Write-Host '    管理员    admin  / admin12345'
+  Write-Host '    普通用户  member / member12345'
+  Write-Host '    访客      guest  / guest12345'
+}
 Write-Host ''
 if ($greeReady) {
   Write-Host '  设备：模拟网关 4 台 + 独立书房灯 1 台 + 格力模拟空调 2 台（共 7 台）'

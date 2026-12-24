@@ -90,37 +90,47 @@ node simulator\vendor-gree.mjs
 node --test tests/gree-emulator.test.mjs
 ```
 
-## TLS / 自签证书登录（可选）
+## TLS / 自签证书登录（默认启用）
 
-App 登录页已支持“使用 TLS（wss://）”开关，并内置了 `resources/rawfile/ca.pem` 作为演示 CA。**只打开 App 的 TLS 开关不够，中心网关也必须以 TLS 启动，且证书 CA 必须与 App 内置 CA 一致**。使用自签证书时：
+`start-all.ps1` 现在默认启动 TLS 中心网关（`wss://`）：
+
+1. 若 `.runtime\tls` 下没有证书，脚本会自动运行 `scripts\gen-tls.ps1` 生成 CA 与服务器证书；
+2. 自动把当前局域网 IP、`10.0.2.2`、`127.0.0.1`、`localhost` 写入证书 SAN；
+3. 自动把 CA 复制到 `mobile\entry\src\main\resources\rawfile\ca.pem`；
+4. 若内置 CA 发生变化，自动重新运行 `scripts\build-hap.ps1` 生成新的 HAP；
+5. 打印 `wss://<局域网IP>:8765`，App 登录页打开“使用 TLS（wss://）”后即可登录（演示账号仍可用）。
+
+常用选项：
 
 ```powershell
-# 在 chn\code 目录执行
-# 1. 生成演示 CA 与服务器证书，并把 CA 复制到 mobile/.../rawfile/ca.pem
-#    注意：默认 SAN 只有 10.0.2.2/127.0.0.1/localhost；真机需要把局域网 IP 加进 SAN
-powershell -ExecutionPolicy Bypass -File scripts\gen-tls.ps1 -San "IP:10.0.2.2,IP:127.0.0.1,IP:192.168.1.50,DNS:localhost"
+.\start-all.ps1                 # 默认：TLS/wss + 全部设备网关
+.\start-all.ps1 -NoTls          # 退回明文 ws://（不生成/不使用证书）
+.\start-all.ps1 -RegenTls       # 重新生成 CA/服务器证书，并自动重建 HAP
+.\start-all.ps1 -NoBuildHap     # CA 变化时只提示、不自动构建 HAP
+```
 
-# 2. 重新构建 HAP（必须！新 CA 才会被打进 App），安装后登录页打开“使用 TLS（wss://）”
-powershell -ExecutionPolicy Bypass -File scripts\build-hap.ps1
+如果使用 `GATEWAY_ADMIN_PASSWORD` 关闭演示账号并启用自定义管理员口令，非回环 TLS 同时要求：
 
-# 3. 停止原来的 start-all 非 TLS 网关，设置环境变量并以 TLS 启动中心网关
+```powershell
 $env:GATEWAY_ADMIN_PASSWORD = '<至少12位管理员口令>'
-$env:GATEWAY_KEYSTORE_PASSPHRASE = '<至少12位且与管理员口令不同>'
-node gateway/main.mjs --host 0.0.0.0 --port 8765 `
-  --lan http://127.0.0.1:9100 --lan http://127.0.0.1:9101 --gree 127.0.0.1 `
-  --tls-cert .runtime\tls\server.crt --tls-key .runtime\tls\server.key `
-  --data-dir .runtime --no-sim
+$env:GATEWAY_KEYSTORE_PASSPHRASE = '<至少12位且不同于管理员口令>'
+.\start-all.ps1
 ```
 
 TLS 登录排查顺序：
 
-1. 当前网关进程必须带 `--tls-cert/--tls-key`，不能是 `start-all.ps1` 默认的明文 `--allow-insecure-lan`；
-2. `.runtime\tls\server.crt`、`server.key` 必须存在；
-3. 证书 SAN 必须包含 App 填写的网关 IP/主机名；
-4. 重新生成 CA 后必须重新构建并安装 HAP（`rawfile/ca.pem` 才会更新）；
-5. App 登录页打开“使用 TLS（wss://）”，地址填 `10.0.2.2`（模拟器）或局域网 IP（真机），不要带 `ws://`。
+1. 看启动输出中的 `网关地址` 是否为 `wss://...`；旧的非 TLS 网关需要先 `.\stop-all.ps1` 再重新启动；
+2. 看启动输出中的 `TLS 已启用` 和 SAN 是否包含 App 填写的 IP；
+3. 若脚本刚提示“内置 CA 已更新并重建 HAP”，需要把最新 `build-output\entry-default-unsigned.hap` 重新安装到设备；
+4. App 登录页打开“使用 TLS（wss://）”，地址填 `10.0.2.2`（模拟器）或局域网 IP（真机），建议不要带 `ws://`；
+5. 手动重生成证书可执行：
 
-说明：`gen-tls.ps1` 默认用 Git 自带的 `C:\Program Files\Git\usr\bin\openssl.exe`，可用 `-OpenSsl` 指定其他路径；重新生成 CA 后需要重新构建 HAP 才会更新内置 CA。
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\gen-tls.ps1 -San "IP:10.0.2.2,IP:127.0.0.1,IP:<局域网IP>,DNS:localhost"
+powershell -ExecutionPolicy Bypass -File scripts\build-hap.ps1
+```
+
+说明：`gen-tls.ps1` 默认用 Git 自带的 `C:\Program Files\Git\usr\bin\openssl.exe`，可用 `-OpenSsl` 指定其他路径；脚本路径与输出无论从哪个目录调用都能正常工作。
 
 ## 停止
 
