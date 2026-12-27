@@ -101,7 +101,7 @@ export class PermissionService {
 
   canControl(role, deviceId, capability) {
     if (this.isAdmin(role)) return true;
-    // 访客永远是只读角色，不能借用普通用户的 ACL。
+    // 访客不继承成员权限。独立的限时开关授权由 GuestPasses 在控制入口校验。
     if (role !== 'member') return false;
     const device = this.registry.devices.get(deviceId);
     if (!device) return false;
@@ -224,7 +224,15 @@ export class PermissionService {
 
   automationView(automation, role) {
     const acl = this.ensureAutomation(automation);
-    if (!this.isAdmin(role) && !acl.visibleToMembers) return null;
+    if (!this.isAdmin(role)) {
+      if (!acl.visibleToMembers) return null;
+      const inputs = (automation.conditions ?? []).map(c => c.entity);
+      if (automation.trigger?.kind === 'state') inputs.push(automation.trigger.entity);
+      if (inputs.some(id => {
+        const i = typeof id === 'string' ? id.lastIndexOf('#') : -1;
+        return i < 1 || !this.canReadCapability(role, id.slice(0, i), id.slice(i + 1));
+      })) return null;
+    }
     return this.isAdmin(role)
       ? { ...automation, acl: { ...acl } }
       : { ...automation, acl: undefined, allowedToRun: this.canRunAutomation(role, automation.id) };
@@ -245,7 +253,8 @@ export class PermissionService {
 
   sceneView(scene, role) {
     const acl = this.ensureScene(scene);
-    if (!this.isAdmin(role) && !acl.visibleToMembers) return null;
+    if (!this.isAdmin(role) && (!acl.visibleToMembers || (scene.actions ?? []).some(
+      action => !this.canReadCapability(role, action.deviceId, action.capability)))) return null;
     return this.isAdmin(role)
       ? { ...scene, acl: { ...acl } }
       : { ...scene, acl: undefined, allowedToRun: this.canRunScene(role, scene.id) };

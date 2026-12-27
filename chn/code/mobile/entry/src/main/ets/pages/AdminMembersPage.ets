@@ -6,6 +6,7 @@
 import { promptAction } from '@kit.ArkUI';
 import { gateway } from '../net/GatewayClient';
 import { MemberRecord, Role } from '../model/Types';
+import { GuestPassPanel } from './GuestPassPanel';
 
 const BG: string = '#F3F5F9';
 const CARD: string = '#FFFFFF';
@@ -22,6 +23,8 @@ export struct AdminMembersTab {
   @State newRole: Role = 'member';
   @State resetTargetId: string = '';
   @State resetPassword: string = '';
+  @State passTargetId: string = '';
+  @State passTargetName: string = '';
 
   aboutToAppear(): void {
     this.reload();
@@ -60,7 +63,7 @@ export struct AdminMembersTab {
 
   private roleLabel(role: Role): string {
     if (role === 'admin') return '管理员';
-    if (role === 'guest') return '访客（只读）';
+    if (role === 'guest') return '访客';
     return '普通用户';
   }
 
@@ -145,6 +148,15 @@ export struct AdminMembersTab {
           .borderRadius(9)
       }
       .width('100%')
+      if (m.role === 'guest' && m.enabled) {
+        Button('限时授权  ·  灯光与空调开关')
+          .width('100%').height(36).fontSize(13)
+          .fontColor('#FFFFFF').backgroundColor(ACCENT)
+          .onClick(() => {
+            this.passTargetName = m.name;
+            this.passTargetId = m.id;
+          })
+      }
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
         Button(this.roleActionLabel(m.role))
           .fontSize(11).height(30).padding({ left: 10, right: 10 })
@@ -221,12 +233,13 @@ export struct AdminMembersTab {
     .width('100%').padding(16).backgroundColor(CARD).borderRadius(16)
   }
 
-  build() {
+  @Builder
+  memberList() {
     Column() {
       Row() {
         Column({ space: 2 }) {
           Text('成员管理').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#1F2937')
-          Text(`${this.members.length} 位成员 · 管理员可配置角色与启停`)
+          Text(`${this.members.length} 位成员 · 角色管理与访客限时授权`)
             .fontSize(11).fontColor('#7B8494')
         }
         .alignItems(HorizontalAlign.Start)
@@ -250,5 +263,23 @@ export struct AdminMembersTab {
       .layoutWeight(1).width('100%').scrollBar(BarState.Off)
     }
     .width('100%').height('100%').backgroundColor(BG)
+  }
+
+  build() {
+    Column() {
+      if (this.passTargetId.length > 0) {
+        GuestPassPanel({
+          userId: this.passTargetId,
+          userName: this.passTargetName,
+          onClose: () => {
+            this.passTargetId = '';
+            this.reload();
+          }
+        })
+      } else {
+        this.memberList()
+      }
+    }
+    .width('100%').height('100%')
   }
 }

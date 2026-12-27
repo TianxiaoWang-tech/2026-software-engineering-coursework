@@ -6,6 +6,7 @@ import { router } from '@kit.ArkUI';
 import { promptAction } from '@kit.ArkUI';
 import { gateway } from '../net/GatewayClient';
 import { GatewayRecord } from '../model/Types';
+import { AdminOperations } from './AdminOperations';
 
 const BG: string = '#F3F5F9';
 const CARD: string = '#FFFFFF';
@@ -13,6 +14,7 @@ const ACCENT: string = '#4C7DF0';
 
 @Component
 export struct AdminProfileTab {
+  @State section: number = 0;
   @Prop @Watch('onRefreshTokenChanged') refreshToken: number = 0;
   @State gateways: GatewayRecord[] = [];
   @State oldPassword: string = '';
@@ -24,7 +26,7 @@ export struct AdminProfileTab {
     this.reload();
     // 从“添加网关”返回时 Tab 不会触发 onPageShow，这里用轻量轮询兜底。
     this.refreshTimer = setInterval(() => {
-      this.reload();
+      if (this.section === 0) this.reload();
     }, 1500);
   }
 
@@ -136,18 +138,47 @@ export struct AdminProfileTab {
     .margin({ bottom: 10 })
   }
 
+  @Builder
+  sectionButton(title: string, index: number) {
+    Button(title).layoutWeight(1).height(36).fontSize(13)
+      .backgroundColor(this.section === index ? ACCENT : CARD)
+      .fontColor(this.section === index ? CARD : '#526B85')
+      .onClick(() => {
+        this.section = index;
+        if (index === 0) this.reload();
+      })
+  }
+
   build() {
     Column() {
       Row() {
         Column({ space: 2 }) {
           Text('我的').fontSize(22).fontWeight(FontWeight.Bold).fontColor('#1F2937')
-          Text('管理员账户与设备接入管理').fontSize(11).fontColor('#7B8494')
+          Text('管理员账户与网关管理').fontSize(11).fontColor('#7B8494')
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
       }
       .width('100%').padding({ left: 16, right: 16, top: 16, bottom: 10 })
 
+      Row({ space: 8 }) {
+        this.sectionButton('账户与接入', 0)
+        this.sectionButton('操作记录', 1)
+        this.sectionButton('网关自检', 2)
+      }.width('100%').padding({ left: 16, right: 16, bottom: 12 })
+      if (this.section === 0) {
+        this.accountContent()
+      } else {
+        Column() {
+          AdminOperations({ section: this.section })
+        }.layoutWeight(1).width('100%')
+      }
+    }
+    .width('100%').height('100%').backgroundColor(BG)
+  }
+
+  @Builder
+  accountContent() {
       Scroll() {
         Column({ space: 12 }) {
           Row({ space: 12 }) {
@@ -212,7 +243,5 @@ export struct AdminProfileTab {
         .width('100%').padding({ left: 16, right: 16, bottom: 24 })
       }
       .layoutWeight(1).width('100%').scrollBar(BarState.Off)
-    }
-    .width('100%').height('100%').backgroundColor(BG)
   }
 }

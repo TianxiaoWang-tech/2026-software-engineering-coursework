@@ -6,6 +6,8 @@
  *          让用户知道"这台空调没有这个功能"，而不是以为 App 坏了。
  */
 
+import { ClimatePreset } from './ClimatePreset';
+import { SleepTimer } from './SleepTimer';
 import { gateway } from '../net/GatewayClient';
 import { AcCapabilityProfile, BRAND_LABEL, CapabilityDescriptor, DeviceIdParams, DeviceRecord, EnvironmentReading, StateMap } from '../model/Types';
 import { promptAction } from '@kit.ArkUI';
@@ -144,13 +146,13 @@ struct ClimatePage {
   }
 
   @Builder
-  optionChip(label: string, active: boolean, onTap: () => void) {
+  optionChip(label: string, active: () => boolean, onTap: () => void) {
     Text(label)
       .fontSize(12)
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
       .borderRadius(14)
-      .backgroundColor(active ? '#4C7DF0' : '#EEF3FF')
-      .fontColor(active ? '#FFFFFF' : '#4C7DF0')
+      .backgroundColor(active() ? '#4C7DF0' : '#EEF3FF')
+      .fontColor(active() ? '#FFFFFF' : '#4C7DF0')
       .margin({ right: 8, bottom: 8 })
       .onClick(onTap)
   }
@@ -231,6 +233,7 @@ struct ClimatePage {
                   .padding({ left: 12, right: 12, top: 9, bottom: 9 })
                   .borderRadius(14)
                   .backgroundColor(this.selected === ac.id ? '#4C7DF0' : '#EEF3FF')
+                  .enabled(!this.pending)
                   .onClick(() => (this.selected = ac.id))
                 })
               }
@@ -285,6 +288,9 @@ struct ClimatePage {
               }
               .width('100%')
 
+              if (gateway.role !== 'guest' && this.allowed('switch') && this.states[this.selected]?.switch === true) {
+                SleepTimer({ deviceId: this.selected, timerId: this.selectedDevice()?.sleepTimerId ?? '', remainingMs: this.selectedDevice()?.sleepRemainingMs ?? 0 })
+              }
               if (this.allowed('hvac_mode')) {
                 Column({ space: 2 }) {
                   Text('模式').fontSize(12).fontColor('#7B8494').width('100%')
@@ -352,11 +358,11 @@ struct ClimatePage {
                   Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
                     ForEach(this.profiles[this.selected]?.fanSpeeds ?? [], (f: string) => {
                       this.optionChip(FAN_LABEL.get(f) ?? f,
-                        this.states[this.selected]?.fan_speed === f,
+                        () => this.states[this.selected]?.fan_speed === f,
                         () => { this.apply('fan_speed', f); })
                     })
                     if (this.profiles[this.selected]?.swing === true && this.allowed('swing')) {
-                      this.optionChip('摆风', this.states[this.selected]?.swing === true,
+                      this.optionChip('摆风', () => this.states[this.selected]?.swing === true,
                         () => { this.apply('swing', !(this.states[this.selected]?.swing === true)); })
                     }
                   }
@@ -368,22 +374,32 @@ struct ClimatePage {
               if (this.allowed('eco_mode') || this.allowed('sleep_mode')) {
                 Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
                   if (this.allowed('eco_mode')) {
-                    this.optionChip('节能模式', this.states[this.selected]?.eco_mode === true,
+                    this.optionChip('节能模式', () => this.states[this.selected]?.eco_mode === true,
                       () => { this.toggleCapability('eco_mode'); })
                   }
                   if (this.allowed('sleep_mode')) {
-                    this.optionChip('睡眠模式', this.states[this.selected]?.sleep_mode === true,
+                    this.optionChip('睡眠模式', () => this.states[this.selected]?.sleep_mode === true,
                       () => { this.toggleCapability('sleep_mode'); })
                   }
                 }
                 .width('100%')
               }
             }
-            .enabled(this.connected && this.selectedDevice()?.online === true)
+            .enabled(!this.pending && this.connected && this.selectedDevice()?.online === true)
             .padding(16)
             .width('100%')
             .backgroundColor(Color.White)
             .borderRadius(16)
+
+            if (gateway.role !== 'guest' && (this.allowed('hvac_mode') || this.allowed('target_temp') ||
+              this.allowed('fan_speed') || this.allowed('swing'))) {
+              ClimatePreset({
+                deviceId: this.selected,
+                available: this.connected && !this.loadingFailed && this.selectedDevice()?.online === true &&
+                  this.states[this.selected]?.switch === true,
+                pending: $pending
+              })
+            }
           }
         }
         .width('100%')

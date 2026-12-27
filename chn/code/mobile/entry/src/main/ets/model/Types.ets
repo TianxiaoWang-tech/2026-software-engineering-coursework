@@ -146,6 +146,7 @@ export interface AutomationRecord {
   actions: Object[];
   enabled: boolean;
   cooldownMs?: number;
+  lastFiredAt?: number;
   acl?: AutomationAcl;
   allowedToRun?: boolean;
 }
@@ -180,6 +181,10 @@ export interface Area {
 }
 
 export interface DeviceRecord {
+  sleepTimerId?: string;
+  sleepDueAt?: number;
+  sleepRemainingMs?: number;
+  guestSeconds?: number;
   id: string;
   name: string;
   category: 'light' | 'ac' | 'sensor' | 'lock' | string;

@@ -49,12 +49,12 @@ struct AddGatewayPage {
 
   private currentSchema(): GatewayDriverConfigField[] {
     const driver: GatewayDriverManifest | undefined = this.currentDriver();
-    return driver ? driver.configSchema : [];
+    return driver?.configSchema ?? [];
   }
 
   private currentDescription(): string {
     const driver: GatewayDriverManifest | undefined = this.currentDriver();
-    return driver ? driver.description : '';
+    return driver?.description ?? '';
   }
 
   private selectDriver(id: string): void {
@@ -64,7 +64,7 @@ struct AddGatewayPage {
       (d: GatewayDriverManifest): boolean => d.id === id);
     const next: Record<string, string> = {};
     if (driver) {
-      for (const field of driver.configSchema) {
+      for (const field of driver.configSchema ?? []) {
         if (field.key !== 'endpoint' && field.default !== undefined) {
           next[field.key] = `${field.default}`;
         }
@@ -93,7 +93,7 @@ struct AddGatewayPage {
       config['endpoint'] = this.endpoint.trim();
       return config;
     }
-    for (const field of driver.configSchema) {
+    for (const field of driver.configSchema ?? []) {
       const raw: string = this.fieldValue(field.key).trim();
       if (raw.length === 0) continue;
       if (field.type === 'number') {
@@ -128,7 +128,7 @@ struct AddGatewayPage {
       promptAction.showToast({ message: '请输入网关地址' });
       return;
     }
-    for (const field of driver.configSchema) {
+    for (const field of driver.configSchema ?? []) {
       if (field.required === true && field.key !== 'endpoint') {
         if (this.fieldValue(field.key).trim().length === 0) {
           promptAction.showToast({ message: `请填写${field.label ?? field.key}` });
@@ -203,8 +203,8 @@ struct AddGatewayPage {
             : (field.secret === true ? InputType.Password : InputType.Normal))
           .onChange((v: string) => this.setFieldValue(field.key, v))
       }
-      if (field.description !== undefined && field.description.length > 0) {
-        Text(field.description).fontSize(10).fontColor('#8A94A6').width('100%')
+      if ((field.description ?? '').length > 0) {
+        Text(field.description ?? '').fontSize(10).fontColor('#8A94A6').width('100%')
       }
     }
     .width('100%')

@@ -356,7 +356,10 @@ export class GatewayWsServer extends EventEmitter {
       const id = data.deviceId ?? data.target;
       if (id && !permissions.canReadDevice(role, id)) return null;
     }
-    if (name === 'scene.executed' && !permissions.canRunScene(role, data.sceneId)) return null;
+    if (name === 'scene.executed' && role !== 'admin') {
+      const scene = this.app.scenes.get(data.sceneId);
+      if (!scene || !permissions.sceneView(scene, role)?.allowedToRun) return null;
+    }
     if (name === 'access.logged' && !permissions.canReadAccessLog(role, data)) return null;
     return data;
   }
@@ -373,6 +376,13 @@ export class GatewayWsServer extends EventEmitter {
       if (data) this.sendEvent(conn, { event: name, at: event.at, data });
     };
     const offs = [...PUSH_EVENTS.keys()].map((t) => bus.on(t, forward));
+    offs.push(bus.on('sleep_changed', ({ data }) => {
+      const session = this.pushSession(conn);
+      if (session && this.app.permissions.canControl(session.role, data.deviceId, 'switch')) this.sendSnapshot(conn);
+    }));
+    offs.push(bus.on('guest_changed', ({ data }) => {
+      if (this.pushSession(conn)?.userId === data.userId) this.sendSnapshot(conn);
+    }));
     offs.push(bus.on('acl_changed', () => this.sendSnapshot(conn)));
     conn.unsubscribe = () => offs.forEach((off) => off());
   }
@@ -389,9 +399,9 @@ export class GatewayWsServer extends EventEmitter {
   sendSnapshot(conn) {
     const session = this.pushSession(conn);
     if (!session) return;
-    const snapshot = this.app.permissions.snapshotForRole(
+    const snapshot = this.app.passes.snapshot(
       this.app.registry.snapshot(),
-      session.role,
+      session,
     );
     conn.lastSnapshotAt = Date.now();
     this.sendEvent(conn, { event: 'state.snapshot', at: Date.now(), data: snapshot });
@@ -431,7 +441,9 @@ export class GatewayWsServer extends EventEmitter {
     for (const item of conn.outbox) {
       if (item.seq <= conn.lastAckSeq) continue;
       if (now - item.sentAt < 2000) continue;
-      const data = this.visibleEventData(session.role, item.type, item.body.data);
+      const data = item.type === 'state.snapshot'
+        ? this.app.passes.snapshot(this.app.registry.snapshot(), session)
+        : this.visibleEventData(session.role, item.type, item.body.data);
       if (!data) {
         dropped.add(item.seq);
         continue;

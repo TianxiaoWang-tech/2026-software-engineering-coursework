@@ -195,7 +195,9 @@ export class Registry {
 
     if (device.category === 'sensor' && typeof stateMap.temperature === 'number' && typeof stateMap.humidity === 'number'
       && this.findEntity(deviceId, 'temperature') && this.findEntity(deviceId, 'humidity')) {
-      this.environment.set(deviceId, { temperature: stateMap.temperature, humidity: stateMap.humidity, at: this.now(), current: true });
+      const sample = { temperature: stateMap.temperature, humidity: stateMap.humidity, at: this.now(), current: true };
+      this.environment.set(deviceId, sample);
+      this.bus.emit('environment_sample', { deviceId, ...sample });
     }
 
     device.onlineAt = this.now();

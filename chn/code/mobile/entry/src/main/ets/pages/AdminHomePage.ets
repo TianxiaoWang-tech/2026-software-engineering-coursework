@@ -4,6 +4,7 @@
  */
 
 import { router } from '@kit.ArkUI';
+import { HomeOverview } from './HomeOverview';
 import { gateway } from '../net/GatewayClient';
 import { Area, DeviceRecord, DeviceListResult, StateMap, GatewayRecord } from '../model/Types';
 import { AdminAutomationTab } from './AdminAutomationPage';
@@ -201,6 +202,7 @@ struct AdminHomePage {
   bottomNav() {
     Row() {
       this.navButton('▦', '设备', 'devices')
+      this.navButton('▥', '看板', 'overview')
       this.navButton('⚡', '自动化', 'automation')
       this.navButton('👥', '成员', 'members')
       this.navButton('◉', '我的', 'profile')
@@ -244,6 +246,8 @@ struct AdminHomePage {
       Column() {
         if (this.activeTab === 'devices') {
           this.deviceContent()
+        } else if (this.activeTab === 'overview') {
+          HomeOverview()
         } else if (this.activeTab === 'automation') {
           AdminAutomationTab({ refreshToken: this.childRefreshToken })
         } else if (this.activeTab === 'members') {

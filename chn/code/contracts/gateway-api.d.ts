@@ -52,6 +52,11 @@ export type RequestMethod =
   | 'auth.logout'
   | 'system.hello'
   | 'area.list'
+  | 'sleep.set'
+  | 'home.limits'
+  | 'home.summary'
+  | 'guest.list'
+  | 'guest.change'
   | 'device.list'
   | 'device.add'
   | 'device.remove'
@@ -61,8 +66,13 @@ export type RequestMethod =
   | 'lighting.motion.get'
   | 'lighting.motion.set'
   | 'control.set'
+  | 'scene.save'
+  | 'scene.remove'
+  | 'automation.conflicts'
   | 'scene.list'
   | 'scene.run'
+  | 'scene.retry'
+  | 'scene.undo'
   | 'automation.list'
   | 'automation.save'
   | 'automation.remove'
@@ -140,9 +150,33 @@ export interface HelloResult {
   keyFingerprint: string;
 }
 
+export interface GuestPassList {
+  now: number;
+  passes: Array<{ userId: string; deviceId: DeviceId; until: number }>;
+}
+
+export interface HomeSummary {
+  at: number;
+  started: number;
+  online: number;
+  count: number;
+  todayAlerts: number;
+  /** Non-admin views omit events and return -1 for runs. */
+  runs: number;
+  sensors: Array<{
+    id: DeviceId; name: string; heat: number; wet: number; temperature: number; humidity: number; at: number; current: boolean;
+    points: Array<{ time: number; valid: boolean; temp: number; rh: number }>;
+  }>;
+  usage: Array<{ id: DeviceId; category: 'light' | 'ac'; name: string; seconds: number }>;
+  availability: Array<{ id: DeviceId; name: string; online: boolean; onlineSeconds: number;
+    observedSeconds: number; outages: number }>;
+  alerts: Array<{ deviceId: DeviceId; name: string; type: string; message: string; at: number; resolved: number }>;
+  events: Array<{ at: number; name: string; ok: boolean; count: number; failed: number }>;
+}
+
 export interface DeviceListResult {
   areas: Area[];
-  devices: DeviceRecord[];
+  devices: Array<DeviceRecord & { guestSeconds?: number; sleepTimerId?: string; sleepDueAt?: number; sleepRemainingMs?: number }>;
   /** 每个设备的最新状态快照，避免首屏 N 次请求 */
   states: Record<DeviceId, StateMap>;
   environment?: Record<DeviceId, { temperature: number; humidity: number; at: number; current: boolean }>;
@@ -154,7 +188,12 @@ export interface ControlParams {
   value: CapabilityValue;
 }
 
-export interface SceneRunResult { sceneId: string; results: Array<{ action: string; ok: boolean }> }
+export interface SceneRunResult {
+  sceneId: string; ok: boolean; elapsedMs: number;
+  results: Array<{ action: string; ok: boolean; reason?: string; elapsedMs?: number; notDispatched?: boolean }>;
+  undoId?: string; undoSeconds?: number; undoCount?: number;
+  retryId?: string; retryIndexes?: number[];
+}
 
 export interface AccessOpenParams { deviceId: DeviceId; /** 二次确认口令或 PIN */ confirm: string }
 export interface AccessOpenResult extends OperationResult { logId?: string }
@@ -241,6 +280,11 @@ export interface ApiMap {
   'auth.login': { params: LoginParams; result: LoginResult };
   'system.hello': { params: Record<string, never>; result: HelloResult };
   'area.list': { params: Record<string, never>; result: AreaListResult };
+  'sleep.set': { params: { deviceId: DeviceId; seconds: number; expectedTimerId?: string }; result: { deviceId: DeviceId; remainingMs: number; timerId?: string } };
+  'home.limits': { params: { deviceId: DeviceId; heat: number; wet: number }; result: { deviceId: DeviceId; heat: number; wet: number } };
+  'home.summary': { params: Record<string, never>; result: HomeSummary };
+  'guest.list': { params: Record<string, never>; result: GuestPassList };
+  'guest.change': { params: { userId: string; deviceId: DeviceId; seconds: 0 | 30 | 1800 | 3600 }; result: GuestPassList };
   'device.list': { params: Record<string, never>; result: DeviceListResult };
   'device.add': { params: { descriptor: DeviceRecord }; result: { id: DeviceId } };
   'device.remove': { params: { deviceId: DeviceId }; result: Record<string, never> };
@@ -250,7 +294,19 @@ export interface ApiMap {
   'lighting.motion.get': { params: Record<string, never>; result: { enabled: boolean } };
   'lighting.motion.set': { params: { enabled: boolean }; result: { enabled: boolean } };
   'control.set': { params: ControlParams; result: OperationResult };
+  'scene.save': {
+    params: { scene: Pick<Scene, 'name' | 'actions' | 'enabled'> & { id?: string };
+      visibleToMembers?: boolean; runnableByMembers?: boolean };
+    result: { id: string };
+  };
+  'scene.remove': { params: { sceneId: string }; result: { sceneId: string; removed: boolean } };
+  'automation.conflicts': {
+    params: { automation: Omit<Automation, 'id'> & { id?: string } };
+    result: { conflicts: Array<{ name: string; deviceName: string; capability: string; at: string }> };
+  };
   'scene.list': { params: Record<string, never>; result: SceneListResult };
+  'scene.undo': { params: { sceneId: string; executionId: string }; result: SceneRunResult };
+  'scene.retry': { params: { sceneId: string; executionId: string }; result: SceneRunResult };
   'scene.run': { params: { sceneId: string }; result: SceneRunResult };
   'automation.list': { params: Record<string, never>; result: AutomationListResult };
   'automation.save': { params: AutomationSaveParams; result: { id: string } };
@@ -260,7 +316,7 @@ export interface ApiMap {
     params: { automationId: string; visibleToMembers?: boolean; runnableByMembers?: boolean };
     result: { acl: AutomationAcl };
   };
-  'automation.run': { params: { automationId: string }; result: { results: unknown[] } };
+  'automation.run': { params: { automationId: string }; result: { results: unknown[]; ok: boolean; skipped?: string | null } };
   'access.open': { params: AccessOpenParams; result: AccessOpenResult };
   'access.lock': { params: { deviceId: DeviceId }; result: OperationResult };
   'access.logs': { params: AuditPageParams; result: AuditPageResult };

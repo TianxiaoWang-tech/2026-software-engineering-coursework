@@ -5,9 +5,11 @@
 
 import { router } from '@kit.ArkUI';
 import { promptAction } from '@kit.ArkUI';
+import { HomeOverview } from './HomeOverview';
 import { gateway } from '../net/GatewayClient';
 import {
   Area,
+  CapabilityDescriptor,
   AutomationRecord,
   DeviceIdParams,
   DeviceListResult,
@@ -21,6 +23,13 @@ import {
 const BG: string = '#F3F5F9';
 const CARD: string = '#FFFFFF';
 const ACCENT: string = '#4C7DF0';
+
+const FAVORITE_STORE: string = 'homeFavoriteDevicesV1';
+
+interface HomeFavorites {
+  scope: string;
+  ids: string[];
+}
 
 interface MemberCenterCard {
   title: string;
@@ -44,6 +53,14 @@ struct MemberHomePage {
   @State showPassword: boolean = false;
   @StorageProp('gatewayConnected') connected: boolean = false;
   @State loadingDevices: boolean = true;
+  @State favorites: string[] = [];
+  @State favoritesOnly: boolean = false;
+  @State switching: string[] = [];
+  @State searching: boolean = false;
+  @State searchText: string = '';
+  @State statusFilter: string = '全部';
+  private deviceScroller: Scroller = new Scroller();
+  private favoriteScope: string = '';
   private loadAttempt: number = 0;
   private memberEventHandler: (event: string, data: Object) => void =
     (event: string, data: Object): void => {
@@ -57,6 +74,7 @@ struct MemberHomePage {
   ];
 
   aboutToAppear(): void {
+    this.loadFavorites();
     gateway.addEventListener(this.memberEventHandler);
     this.refreshDevices();
     this.refreshAutomation();
@@ -117,13 +135,142 @@ struct MemberHomePage {
   }
 
   private summaryOf(d: DeviceRecord): string {
+    if (!this.connected || !d.online) return '离线';
     const s: StateMap | undefined = this.states[d.id];
-    if (!s) return '—';
-    if (d.category === 'light') return s.switch ? `已开 · ${s.brightness ?? 100}%` : '已关';
-    if (d.category === 'ac') return s.switch ? `${s.hvac_mode ?? ''} · ${s.target_temp ?? '--'}℃` : '已关';
-    if (d.category === 'sensor') return `${s.temperature ?? '--'}℃ / ${s.humidity ?? '--'}%`;
-    if (d.category === 'lock') return s.lock_state === 'unlocked' ? '已开锁' : '已上锁';
+    if (!s) return '暂无数据';
+    if (d.category === 'light' || d.category === 'ac') {
+      if (s.switch === false) return '已关';
+      if (s.switch !== true) return '待上报';
+      if (d.category === 'light') return typeof s.brightness === 'number' ? `已开 · ${s.brightness}%` : '已开';
+      return typeof s.target_temp === 'number' ? `已开 · ${s.target_temp}℃` : '已开';
+    }
+    if (d.category === 'sensor') {
+      if (typeof s.motion === 'boolean') {
+        const motion: string = s.motion ? '有人' : '无人';
+        return typeof s.illuminance === 'number' ? `${motion} · ${s.illuminance} lx` : motion;
+      }
+      return `${s.temperature ?? '--'}℃ / ${s.humidity ?? '--'}%`;
+    }
+    if (d.category === 'lock') {
+      return s.lock_state === 'unlocked' ? '已开锁' : (s.lock_state === 'locked' ? '已上锁' : '待确认');
+    }
     return '在线';
+  }
+
+  private readFavorites(): HomeFavorites[] {
+    const raw: string = AppStorage.get<string>(FAVORITE_STORE) ?? '[]';
+    try {
+      const saved: HomeFavorites[] = JSON.parse(raw) as HomeFavorites[];
+      if (Array.isArray(saved)) {
+        return saved.filter((group: HomeFavorites) => typeof group?.scope === 'string' && Array.isArray(group.ids));
+      }
+    } catch {
+      // 无法识别的旧格式按空收藏处理。
+    }
+    return [];
+  }
+
+  private loadFavorites(): void {
+    if (!AppStorage.has(FAVORITE_STORE)) PersistentStorage.persistProp(FAVORITE_STORE, '[]');
+    const address: string = (AppStorage.get<string>('gatewayHost') ?? '').trim().toLowerCase();
+    const match = /^(?:(wss?):\/\/)?([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::([0-9]+))?\/?$/.exec(address);
+    const port: string = match?.[3] ?? AppStorage.get<string>('gatewayPort') ?? '8765';
+    this.favoriteScope = JSON.stringify([match?.[1] ?? 'ws', match?.[2] ?? address, port, gateway.currentUserName]);
+    const group = this.readFavorites().find((item: HomeFavorites) => item.scope === this.favoriteScope);
+    this.favorites = group?.ids ?? [];
+  }
+
+  private isFavorite(id: string): boolean {
+    return this.favorites.indexOf(id) >= 0;
+  }
+
+  private toggleFavorite(id: string): void {
+    const removing: boolean = this.isFavorite(id);
+    const ids: string[] = removing ? this.favorites.filter((key: string) => key !== id) : [id, ...this.favorites];
+    const groups = this.readFavorites().filter((g: HomeFavorites) => g.scope !== this.favoriteScope);
+    if (ids.length > 0) {
+      const group: HomeFavorites = { scope: this.favoriteScope, ids: ids };
+      groups.push(group);
+    }
+    try {
+      AppStorage.setOrCreate<string>(FAVORITE_STORE, JSON.stringify(groups));
+      this.favorites = ids;
+      if (this.pinned().length === 0) this.favoritesOnly = false;
+      promptAction.showToast({ message: removing ? '已取消收藏' : '已收藏并置顶' });
+    } catch {
+      promptAction.showToast({ message: '本机收藏保存失败，请重试' });
+    }
+  }
+
+  private pinned(): DeviceRecord[] {
+    // 只展示当前网关返回的设备，隐藏设备的历史收藏不会恢复其访问权限。
+    return this.devices.filter((d: DeviceRecord) => this.isFavorite(d.id))
+      .sort((a: DeviceRecord, b: DeviceRecord) => this.favorites.indexOf(a.id) - this.favorites.indexOf(b.id));
+  }
+
+  private matchesStatus(d: DeviceRecord): boolean {
+    if (this.statusFilter === '全部') return true;
+    // 网关断线后无法确认设备状态，不用上次的开关值判断在线或开启。
+    if (!this.connected) return false;
+    if (this.statusFilter === '离线') return !d.online;
+    if (this.statusFilter === '在线') return d.online;
+    if (!d.online || (d.category !== 'light' && d.category !== 'ac')) return false;
+    return this.states[d.id]?.switch === (this.statusFilter === '已开');
+  }
+
+  private deviceList(): DeviceRecord[] {
+    const first = this.pinned();
+    const source = this.favoritesOnly ? first :
+      first.concat(this.devices.filter((d: DeviceRecord) => !this.isFavorite(d.id)));
+    if (!this.searching) return source;
+    const terms: string[] = this.searchText.trim().toLowerCase().split(/\s+/);
+    return source.filter((d: DeviceRecord): boolean => {
+      if (!this.matchesStatus(d)) return false;
+      const label: string = `${this.areaName(d.areaId)} ${d.name}`.toLowerCase();
+      return terms.every((term: string): boolean => label.indexOf(term) >= 0);
+    });
+  }
+
+  private clearFilters(): void {
+    this.searchText = '';
+    this.statusFilter = '全部';
+    this.favoritesOnly = false;
+    this.deviceScroller.scrollEdge(Edge.Top);
+  }
+
+  private switchAllowed(d: DeviceRecord): boolean {
+    if (d.category !== 'light' && d.category !== 'ac') return false;
+    if (this.isGuest() && (d.guestSeconds ?? 0) <= 0) return false;
+    return d.capabilities.some((c: CapabilityDescriptor) =>
+      c.kind === 'switch' && c.writable && c.role !== 'setting' && c.allowed === true);
+  }
+
+  private switchReady(d: DeviceRecord): boolean {
+    return this.connected && d.online && this.switchAllowed(d) &&
+      typeof this.states[d.id]?.switch === 'boolean' && this.switching.indexOf(d.id) < 0;
+  }
+
+  private async quickSwitch(id: string): Promise<void> {
+    const current = this.devices.find((d: DeviceRecord) => d.id === id);
+    if (!current || !this.switchReady(current)) return;
+    const next = this.states[id].switch !== true;
+    this.switching = [...this.switching, id];
+    try {
+      const result = await gateway.control(id, 'switch', next);
+      await this.refreshDevices();
+      if (!result.ok) {
+        promptAction.showToast({ message: result.message ?? '开关操作失败' });
+      } else if (this.states[id]?.switch !== next) {
+        promptAction.showToast({ message: '等待设备上报最新状态' });
+      }
+    } catch {
+      promptAction.showToast({ message: '未收到确认，请核对设备状态' });
+    } finally {
+      // 拦截一次快速双击产生的反向指令。
+      setTimeout(() => {
+        this.switching = this.switching.filter((key: string) => key !== id);
+      }, 400);
+    }
   }
 
   private isGuest(): boolean {
@@ -131,15 +278,15 @@ struct MemberHomePage {
   }
 
   private roleLabel(): string {
-    return this.isGuest() ? '访客（只读）' : '普通用户';
+    return this.isGuest() ? (this.devices.some((d: DeviceRecord) => (d.guestSeconds ?? 0) > 0) ? '访客（限时）' : '访客（只读）') : '普通用户';
   }
 
   private hasControl(d: DeviceRecord): boolean {
-    return !this.isGuest() && d.capabilities.some((c) => c.writable && c.allowed !== false);
+    return (!this.isGuest() || (d.guestSeconds ?? 0) > 0) && d.capabilities.some((c) => c.writable && c.allowed !== false);
   }
 
   private controlLabel(d: DeviceRecord): string {
-    if (this.isGuest()) return '只读';
+    if (this.isGuest()) return this.hasControl(d) ? '限时开关' : '只读';
     if (d.category === 'sensor') return '仅查看';
     return this.hasControl(d) ? '可控' : '权限不足';
   }
@@ -168,7 +315,7 @@ struct MemberHomePage {
     router.pushUrl({ url: url });
   }
 
-  async runScene(s: SceneRecord): Promise<void> {
+  async previewScene(s: SceneRecord): Promise<void> {
     if (this.isGuest()) {
       promptAction.showToast({ message: '权限不足：访客为只读角色' });
       return;
@@ -182,13 +329,11 @@ struct MemberHomePage {
       return;
     }
     const params: SceneRunParams = { sceneId: s.id };
-    const res = await gateway.request<Record<string, Object>>('scene.run', params);
-    if (res.ok) {
-      promptAction.showToast({ message: '场景已执行' });
-    } else if (res.code === 'FORBIDDEN') {
-      promptAction.showToast({ message: '权限不足：管理员未开放该场景' });
-    } else {
-      promptAction.showToast({ message: res.message ?? '执行失败' });
+    // 两个入口都走场景页预览、风险确认及逐项回执。
+    try {
+      await router.pushUrl({ url: 'pages/ScenesPage', params: params });
+    } catch {
+      promptAction.showToast({ message: '场景页面打开失败，请重试' });
     }
   }
 
@@ -254,45 +399,85 @@ struct MemberHomePage {
 
   @Builder
   deviceRow(d: DeviceRecord) {
-    Row({ space: 12 }) {
-      Text(d.category === 'light' ? '💡'
-        : d.category === 'ac' ? '❄️'
-          : d.category === 'sensor' ? '🌡️'
-            : d.category === 'lock' ? '🔒' : '📦')
-        .fontSize(20)
-        .width(40)
-        .height(40)
-        .textAlign(TextAlign.Center)
-        .backgroundColor('#EEF3FF')
+    Row({ space: 8 }) {
+      Button(this.isFavorite(d.id) ? '★' : '☆')
+        .width(36).height(40).padding(0).fontSize(22)
+        .fontColor(this.isFavorite(d.id) ? '#BE7300' : '#73859D')
+        .backgroundColor(this.isFavorite(d.id) ? '#FFF4DA' : '#F2F6FC')
         .borderRadius(12)
-      Column({ space: 3 }) {
+        .accessibilityText((this.isFavorite(d.id) ? '取消收藏' : '收藏') + d.name)
+        .onClick(() => this.toggleFavorite(d.id))
+      Column({ space: 4 }) {
         Text(d.name).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(`${this.areaName(d.areaId)} · ${d.online ? '在线' : '离线'}`)
-          .fontSize(11).fontColor(d.online ? '#1D9A6C' : '#9AA3B2')
+        Text(`${this.areaName(d.areaId)} · ${this.connected && d.online ? '在线' : '离线'}`)
+          .fontSize(11).fontColor(this.connected && d.online ? '#1D9A6C' : '#9AA3B2')
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      Column({ space: 4 }) {
-        Text(this.summaryOf(d)).fontSize(12).fontColor('#4B5565').textAlign(TextAlign.End)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.controlLabel(d))
-          .fontSize(10)
-          .fontColor(this.controlLabel(d) === '权限不足' ? '#B42318'
-            : (this.controlLabel(d) === '可控' ? ACCENT : '#9AA3B2'))
-          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .backgroundColor(this.controlLabel(d) === '权限不足' ? '#FEE4E2'
-            : (this.controlLabel(d) === '可控' ? '#EEF3FF' : '#F1F3F7'))
-          .borderRadius(8)
+      .onClick(() => this.openDevice(d))
+      if (this.switchAllowed(d)) {
+        Column({ space: 3 }) {
+          Text(this.summaryOf(d)).fontSize(12).fontColor('#4B5565')
+          Text(this.isGuest() ? '限时开关' : '可控').fontSize(10).fontColor(ACCENT)
+        }
+        .alignItems(HorizontalAlign.End)
+        .onClick(() => this.openDevice(d))
+        Button(this.switching.indexOf(d.id) >= 0 ? '稍候' :
+          (!this.connected || !d.online || typeof this.states[d.id]?.switch !== 'boolean'
+            ? '不可用' : (this.states[d.id]?.switch === true ? '关闭' : '开启')))
+          .width(62).height(36).padding(0).fontSize(13)
+          .backgroundColor(this.states[d.id]?.switch === true ? '#E8EEFC' : ACCENT)
+          .fontColor(this.states[d.id]?.switch === true ? ACCENT : '#FFFFFF')
+          .enabled(this.switchReady(d))
+          .accessibilityText((this.states[d.id]?.switch === true ? '关闭' : '开启') + d.name)
+          .onClick(() => this.quickSwitch(d.id))
+      } else {
+        Column({ space: 4 }) {
+          Text(this.summaryOf(d)).fontSize(12).fontColor('#4B5565').textAlign(TextAlign.End)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.controlLabel(d)).fontSize(10)
+            .fontColor(this.controlLabel(d) === '权限不足' ? '#B42318' : '#526B85')
+        }.alignItems(HorizontalAlign.End).onClick(() => this.openDevice(d))
       }
-      .alignItems(HorizontalAlign.End)
     }
     .width('100%')
-    .padding(14)
+    .padding({ left: 10, right: 12, top: 12, bottom: 12 })
     .backgroundColor(CARD)
     .borderRadius(14)
     .margin({ bottom: 10 })
-    .onClick(() => this.openDevice(d))
+  }
+
+  @Builder
+  searchTools() {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        TextInput({ text: this.searchText, placeholder: '搜索设备名称或房间' })
+          .height(40).layoutWeight(1).fontSize(14).backgroundColor(CARD)
+          .maxLength(80).enterKeyType(EnterKeyType.Search)
+          .onChange((value: string) => {
+            this.searchText = value;
+            this.deviceScroller.scrollEdge(Edge.Top);
+          })
+        Button('清除').fontSize(13).fontColor(ACCENT).backgroundColor('#E8EEFC')
+          .height(36).width(54).padding(0)
+          .onClick(() => this.clearFilters())
+      }.width('100%')
+      Row({ space: 5 }) {
+        ForEach(['全部', '在线', '离线', '已开', '已关'], (status: string) => {
+          Button(status).height(32).layoutWeight(1).padding(0).fontSize(12)
+            .fontColor(this.statusFilter === status ? '#FFFFFF' : '#526B85')
+            .backgroundColor(this.statusFilter === status ? ACCENT : CARD)
+            .onClick(() => {
+              this.statusFilter = status;
+              this.deviceScroller.scrollEdge(Edge.Top);
+            })
+        }, (status: string) => status)
+      }.width('100%')
+      Text(this.connected ? '已开、已关仅统计在线的灯和空调' : '网关断线，暂时无法按状态筛选')
+        .fontSize(11).fontColor('#617287').width('100%')
+    }.width('100%').padding({ left: 16, right: 16, bottom: 10 })
   }
 
   @Builder
@@ -317,31 +502,65 @@ struct MemberHomePage {
       .backgroundColor('#4C7DF0')
       .borderRadius({ bottomLeft: 22, bottomRight: 22 })
 
-      Grid() {
-        ForEach(this.centers, (c: MemberCenterCard) => {
-          GridItem() {
-            this.centerCard(c)
-          }
-        }, (c: MemberCenterCard) => c.title)
+      if (!this.searching) {
+        Grid() {
+          ForEach(this.centers, (c: MemberCenterCard) => {
+            GridItem() {
+              this.centerCard(c)
+            }
+          }, (c: MemberCenterCard) => c.title)
+        }
+        .columnsTemplate('1fr 1fr')
+        .rowsTemplate('1fr 1fr')
+        .rowsGap(10)
+        .columnsGap(10)
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+        .height(176)
+        .margin({ top: 14 })
       }
-      .columnsTemplate('1fr 1fr')
-      .rowsTemplate('1fr 1fr')
-      .rowsGap(10)
-      .columnsGap(10)
-      .width('100%')
-      .padding({ left: 16, right: 16 })
-      .height(176)
-      .margin({ top: 14 })
 
-      Text('设备').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937')
-        .width('100%').padding({ left: 16, right: 16 })
-        .margin({ top: 16, bottom: 8 })
+      Row({ space: 6 }) {
+        Text(this.searching ? `找到 ${this.deviceList().length} 台` : (this.favoritesOnly ? '我的收藏' : '设备'))
+          .fontSize(15).fontWeight(FontWeight.Bold).fontColor('#1F2937').layoutWeight(1)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.pinned().length > 0 || this.favoritesOnly) {
+          Button(this.favoritesOnly ? '仅收藏 ✓' : `只看收藏 · ${this.pinned().length}`)
+            .fontSize(12).height(30).padding({ left: 10, right: 10 })
+            .fontColor(this.favoritesOnly ? '#FFFFFF' : ACCENT)
+            .backgroundColor(this.favoritesOnly ? ACCENT : '#E8EEFC')
+            .onClick(() => {
+              this.favoritesOnly = !this.favoritesOnly;
+              this.deviceScroller.scrollEdge(Edge.Top);
+            })
+        } else if (!this.searching) {
+          Text('点 ☆ 收藏置顶').fontSize(11).fontColor('#66768A')
+        }
+        Button(this.searching ? '退出查找' : '查找').fontSize(12).height(30)
+          .padding({ left: 10, right: 10 }).fontColor(ACCENT).backgroundColor('#E8EEFC')
+          .onClick(() => {
+            this.searching = !this.searching;
+            this.searchText = '';
+            this.statusFilter = '全部';
+            this.deviceScroller.scrollEdge(Edge.Top);
+          })
+      }.width('100%').padding({ left: 16, right: 16 }).height(44)
 
-      Scroll() {
+      if (this.searching) {
+        this.searchTools()
+      }
+      Scroll(this.deviceScroller) {
         Column() {
-          ForEach(this.devices, (d: DeviceRecord) => {
+          ForEach(this.deviceList(), (d: DeviceRecord) => {
             this.deviceRow(d)
-          }, (d: DeviceRecord) => `${d.id}:${d.online ? 1 : 0}:${this.hasControl(d) ? 1 : 0}:${this.summaryOf(d)}`)
+          }, (d: DeviceRecord) => JSON.stringify([d.id, d.name, this.areaName(d.areaId), this.controlLabel(d),
+            this.summaryOf(d), this.switchAllowed(d).toString(), this.isFavorite(d.id).toString()]))
+          if (this.deviceList().length === 0 && this.devices.length > 0) {
+            Text(this.favoritesOnly && this.pinned().length === 0 ? '暂无可见的收藏设备' : '没有匹配的设备')
+              .fontSize(13).fontColor('#66768A').margin({ top: 24 })
+            Button('显示全部设备').fontSize(13).fontColor(ACCENT).backgroundColor('#E8EEFC')
+              .margin({ top: 10 }).height(34).onClick(() => this.clearFilters())
+          }
           if (this.devices.length === 0) {
             Text(this.loadingDevices ? '正在加载设备…' : '管理员尚未开放设备')
               .fontSize(13).fontColor('#8A94A6').margin({ top: 30 })
@@ -352,6 +571,7 @@ struct MemberHomePage {
       }
       .width('100%')
       .layoutWeight(1)
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
     }
     .width('100%')
@@ -381,13 +601,13 @@ struct MemberHomePage {
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
             Button(this.isGuest() ? '访客只读'
-              : (s.allowedToRun === false ? '权限不足' : (s.enabled ? '执行' : '已停用')))
+              : (s.allowedToRun === false ? '权限不足' : (s.enabled ? '预览' : '已停用')))
               .fontSize(12).height(32)
               .backgroundColor(this.isGuest() ? '#E5E7EB'
                 : (s.allowedToRun === false ? '#FEE4E2' : (s.enabled ? ACCENT : '#E5E7EB')))
               .fontColor(this.isGuest() ? '#8A94A6'
                 : (s.allowedToRun === false ? '#B42318' : (s.enabled ? '#FFFFFF' : '#8A94A6')))
-              .onClick(() => this.runScene(s))
+              .onClick(() => this.previewScene(s))
           }
           .width('100%').padding(14).backgroundColor(CARD).borderRadius(14)
         }, (s: SceneRecord) => s.id + ':' + (s.enabled ? '1' : '0')
@@ -428,7 +648,7 @@ struct MemberHomePage {
           : '普通用户只能查看和执行管理员开放的自动化；创建、删除请使用管理员账号。')
           .fontSize(11).fontColor('#9AA3B2').width('100%').margin({ top: 10, bottom: 4 })
         Text(this.isGuest()
-          ? '如需控制设备，请退出后使用 member 或 admin 登录。'
+          ? '限时授权只适用于指定设备的开关。'
           : '标记“权限不足”的条目仍可点击，会提示具体原因，请联系管理员在“自动化”页开启。')
           .fontSize(11).fontColor('#9AA3B2').width('100%').margin({ bottom: 20 })
       }
@@ -460,9 +680,9 @@ struct MemberHomePage {
         Column({ space: 5 }) {
           Text('权限说明').fontSize(15).fontWeight(FontWeight.Medium).fontColor('#1F2937')
           if (this.isGuest()) {
-            Text('当前是访客账号，只能查看设备和状态，不能控制设备、执行场景或自动化。')
+            Text('访客默认只读。管理员可临时开放指定灯或空调的开关，不能执行场景或自动化。')
               .fontSize(11).fontColor('#B42318')
-            Text('如需控制设备，请退出后使用普通用户 member 或管理员账号登录。')
+            Text('授权到期或网关重启后自动恢复只读。')
               .fontSize(11).fontColor('#5A6476')
           } else {
             Text('设备：只能看到管理员开放给你的设备；控制项（开关、亮度、温度等）逐项授权。')
@@ -510,6 +730,7 @@ struct MemberHomePage {
   bottomNav() {
     Row() {
       this.navButton('▦', '设备', 'devices')
+      this.navButton('▥', '看板', 'overview')
       this.navButton('⚡', '自动化', 'automation')
       this.navButton('◉', '我的', 'profile')
     }
@@ -553,6 +774,8 @@ struct MemberHomePage {
       Column() {
         if (this.activeTab === 'devices') {
           this.devicesContent()
+        } else if (this.activeTab === 'overview') {
+          HomeOverview()
         } else if (this.activeTab === 'automation') {
           this.automationContent()
         } else {

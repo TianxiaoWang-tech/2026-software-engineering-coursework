@@ -47,6 +47,7 @@ export class LanDriver {
     this.reconnectMs = RECONNECT_MIN_MS;
     this.heartbeatTimer = null;
     this.offlineDevices = new Set();
+    this.refreshPending = null;
     this.stopped = true;
   }
 
@@ -66,6 +67,7 @@ export class LanDriver {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
     this.closeEvents();
+    this.refreshPending = null;
     this.devices.clear();
     this.offlineDevices.clear();
     this.logger?.info(`LAN driver stopped: ${this.endpoint}`);
@@ -118,36 +120,52 @@ export class LanDriver {
     this.devices.set(device.id, device);
     // 主动拉一次快照，避免 SSE 首帧丢失时状态为空。
     try {
-      const snapshot = await this.requestJson('GET', '/api/state');
-      const item = snapshot?.devices?.[device.id];
-      if (item?.state) this.ctx?.emitState(device.id, item.state);
-      this.setAvailability(device.id, item?.online !== false);
+      await this.refreshState(device.id, true);
     } catch (err) {
       this.logger?.warn(`LAN attach snapshot failed ${device.id}: ${err.message}`);
-      this.setAvailability(device.id, false);
     }
   }
 
-  /** 超时补偿读：只读指定设备的最新状态，不做全量周期轮询。 */
-  async refreshState(deviceId) {
-    const snapshot = await this.requestJson('GET', '/api/state');
-    const item = snapshot?.devices?.[deviceId];
-    if (!item) return null;
-    if (item.state) this.ctx?.emitState(deviceId, item.state);
-    this.setAvailability(deviceId, item.online !== false);
-    return item;
+  // 离线快照可能包含最后一次上报的缓存。emitState 会让注册表判定设备上线。
+  applySnapshot(deviceId, item) {
+    if (!this.devices.has(deviceId)) return;
+    const online = !!item && item.online !== false;
+    if (online && item.state) this.ctx?.emitState(deviceId, item.state);
+    this.setAvailability(deviceId, online);
+  }
+
+  /** 同一网关的并发补偿读共用一次 HTTP 快照，只更新各自请求的设备。 */
+  async refreshState(deviceId, attaching = false) {
+    const read = this.refreshPending ??= { request: this.requestJson('GET', '/api/state'), superseded: new Set() };
+    try {
+      const snapshot = await read.request;
+      // 等待 HTTP 时若已收到更新的 SSE 事件，不能再用旧快照覆盖。
+      if (read.superseded.has(deviceId)) return null;
+      const item = snapshot?.devices?.[deviceId];
+      this.applySnapshot(deviceId, item);
+      return item ?? null;
+    } catch (err) {
+      if (attaching && !read.superseded.has(deviceId) && this.devices.has(deviceId)) {
+        this.setAvailability(deviceId, false);
+      }
+      throw err;
+    } finally {
+      if (this.refreshPending === read) this.refreshPending = null;
+    }
   }
 
   async detach(deviceId) {
+    this.refreshPending?.superseded.add(deviceId);
     this.devices.delete(deviceId);
+    this.offlineDevices.delete(deviceId);
     if (this.devices.size === 0) this.closeEvents();
   }
 
   async set(deviceId, capability, value) {
     const result = await this.requestJson('POST', '/api/control', { deviceId, capability, value });
-    if (result?.state) this.ctx?.emitState(deviceId, result.state);
     // 模拟器/网关返回 ok 或直接返回状态；只有显式 ok=false 才算失败。
     if (result?.ok === false) throw new Error(result.error ?? '设备拒绝控制');
+    if (result?.state && !this.offlineDevices.has(deviceId)) this.ctx?.emitState(deviceId, result.state);
     return result;
   }
 
@@ -264,17 +282,14 @@ export class LanDriver {
 
     if (event === 'snapshot') {
       for (const [deviceId, item] of Object.entries(data.devices ?? {})) {
-        if (!this.devices.has(deviceId)) continue;
-        if (item?.state) this.ctx?.emitState(deviceId, item.state);
-        this.setAvailability(deviceId, item?.online !== false);
+        this.applySnapshot(deviceId, item);
       }
       return;
     }
 
     if (event === 'state' && data.deviceId && data.state) {
-      if (!this.devices.has(data.deviceId)) return;
-      this.setAvailability(data.deviceId, true);
-      this.ctx?.emitState(data.deviceId, data.state);
+      if (this.offlineDevices.has(data.deviceId) && data.online !== true) return;
+      this.applySnapshot(data.deviceId, data);
       return;
     }
 
@@ -285,6 +300,7 @@ export class LanDriver {
   }
 
   setAvailability(deviceId, online) {
+    this.refreshPending?.superseded.add(deviceId);
     if (online) this.offlineDevices.delete(deviceId);
     else this.offlineDevices.add(deviceId);
     this.ctx?.emitAvailability(deviceId, online);

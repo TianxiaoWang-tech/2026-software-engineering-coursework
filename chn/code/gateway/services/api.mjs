@@ -12,10 +12,14 @@
 
 import { AppError, ErrorCode } from '../core/errors.mjs';
 import { auditRange, exportLogs, pageLogs } from './audit.mjs';
+import { saveScene, removeScene } from './custom-scenes.mjs';
+import { SceneUndo } from './scene-undo.mjs';
+import { findConflicts } from './automation-conflicts.mjs';
 import { ReleaseService } from './upgrade.mjs';
 
 /** 只读方法：任何已登录角色可用 */
 const READ_ONLY = new Set([
+  'home.summary',
   'system.hello',
   'auth.me',
   'area.list',
@@ -31,6 +35,7 @@ const READ_ONLY = new Set([
 
 /** 管理方法：仅 admin */
 const ADMIN_ONLY = new Set([
+  'guest.change', 'guest.list', 'home.limits',
   'device.add',
   'device.remove',
   'device.rename',
@@ -44,6 +49,7 @@ const ADMIN_ONLY = new Set([
   'gateway.refresh',
   'gateway.devices',
   'gateway.selectDevices',
+  'scene.save', 'scene.remove', 'automation.conflicts',
   'automation.save',
   'automation.remove',
   'automation.toggle',
@@ -63,7 +69,7 @@ const ADMIN_ONLY = new Set([
 
 const AUDIT_FAILURE = new Set([
   ...ADMIN_ONLY, 'auth.login', 'auth.logout', 'auth.changePassword', 'access.open', 'access.lock',
-  'control.set', 'scene.run', 'automation.run',
+  'control.set', 'scene.run', 'scene.retry', 'scene.undo', 'automation.run',
 ]);
 const auditTarget = params => {
   const target = params?.deviceId ?? params?.automationId ?? params?.sceneId ?? params?.gatewayId ?? params?.userId;
@@ -75,7 +81,14 @@ export class ApiService {
     this.app = app;
     this.logger = logger ?? app.logger;
     this.upgrades = upgrades;
+    this.sceneReceipts = new WeakMap();
+    this.undo = new SceneUndo(app);
     this.handlers = {
+      'sleep.set': (params, session) => this.app.sleepTimers.set(params, session),
+      'home.limits': params => this.app.monitor.setLimits(params),
+      'home.summary': (_params, session) => this.app.monitor.view(session),
+      'guest.list': () => this.app.passes.list(),
+      'guest.change': (params, session) => this.app.passes.change(params, session),
       'auth.login': this.login,
       'auth.logout': this.logout,
       'auth.me': this.me,
@@ -101,8 +114,13 @@ export class ApiService {
       'lighting.motion.get': this.lightingMotionGet,
       'lighting.motion.set': this.lightingMotionSet,
       'control.set': this.controlSet,
+      'scene.save': (params, session) => saveScene(this.app, params, session),
+      'scene.remove': (params, session) => removeScene(this.app, params, session),
+      'automation.conflicts': ({ automation }) => ({ conflicts: findConflicts(this.app, automation) }),
       'scene.list': this.sceneList,
       'scene.run': this.sceneRun,
+      'scene.retry': this.sceneRetry,
+      'scene.undo': this.sceneUndo,
       'automation.list': this.automationList,
       'automation.save': this.automationSave,
       'automation.remove': this.automationRemove,
@@ -143,7 +161,8 @@ export class ApiService {
       if (ADMIN_ONLY.has(method)) {
         this.app.sessions.requireRole(session, 'admin');
       } else if (!READ_ONLY.has(method) && method !== 'auth.login' && method !== 'auth.logout') {
-        this.app.sessions.requireRole(session, 'member');
+        // Only controlSet can accept a guest, and checks an explicit device grant below.
+        if (method !== 'control.set' || session?.role !== 'guest') this.app.sessions.requireRole(session, 'member');
       }
       if (!params || typeof params !== 'object' || Array.isArray(params)) {
         throw new AppError('操作参数必须是对象', { code: ErrorCode.BAD_PARAMS });
@@ -223,7 +242,8 @@ export class ApiService {
   }
 
   async deviceList(_params, session) {
-    const snapshot = this.app.permissions.snapshotForRole(this.app.registry.snapshot(), session.role);
+    const snapshot = this.app.passes.snapshot(this.app.registry.snapshot(), session);
+    this.app.sleepTimers.describe(snapshot.devices, session);
     const environment = {};
     for (const device of snapshot.devices) {
       const state = snapshot.states[device.id];
@@ -427,7 +447,12 @@ export class ApiService {
   /** 控制入口：按设备类别路由到对应业务中心 */
   async controlSet({ deviceId, capability, value }, session) {
     const device = this.app.registry.getDevice(deviceId);
-    this.app.permissions.assertCanControl(session.role, deviceId, capability);
+    const temporary = session.role === 'guest' && capability === 'switch' &&
+      typeof value === 'boolean' && this.app.passes.active(session.userId, deviceId);
+    if (session.role === 'guest' && !temporary) {
+      throw new AppError('访客未获该设备的有效限时开关权限', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
+    }
+    if (!temporary) this.app.permissions.assertCanControl(session.role, deviceId, capability);
 
     if (device.category === 'lock') {
       throw new AppError('请使用专用门禁接口，开锁需二次确认', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
@@ -448,24 +473,99 @@ export class ApiService {
     if (!result.ok) {
       throw new AppError(result.message ?? '控制失败', { code: codeOfReason(result.reason), reason: result.reason });
     }
-    this.app.recordAudit({ userId: session.userId, action: `control.${capability}`, target: deviceId });
+    this.app.recordAudit({ userId: session.userId, action: `control.${capability}`, target: deviceId,
+      value: ['light', 'ac'].includes(device.category) && ['switch', 'brightness', 'color_temp', 'target_temp',
+        'hvac_mode', 'fan_speed', 'swing', 'eco_mode', 'sleep_mode'].includes(capability) ? value : undefined });
     return result;
   }
 
-  async sceneRun({ sceneId }, session) {
+  checkedScene(sceneId, session) {
     if (!this.app.permissions.canRunScene(session.role, sceneId)) {
       throw new AppError('权限不足：管理员未开放该场景', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
     }
     const scene = this.app.scenes.get(sceneId);
     if (!scene) throw new AppError('场景不存在', { code: ErrorCode.NOT_FOUND });
+    if (!scene.enabled || scene.actions?.some(a => a.capability === 'lock' ||
+        this.app.registry.devices.get(a.deviceId)?.category === 'lock')) {
+      throw new AppError('场景已停用或包含需单独确认的门禁动作', { code: ErrorCode.FORBIDDEN });
+    }
     if (session.role !== 'admin') {
       for (const action of scene.actions ?? []) {
         this.app.permissions.assertCanControl(session.role, action.deviceId, action.capability);
       }
     }
-    const record = await this.app.scenes.run(sceneId, { actor: session.name });
-    this.app.recordAudit({ userId: session.userId, action: 'scene.run', target: sceneId, result: record.ok ? 'success' : 'failure' });
-    return { sceneId, ok: record.ok, results: record.results, elapsedMs: record.elapsedMs };
+    return scene;
+  }
+
+  async sceneRun({ sceneId }, session) {
+    const scene = this.checkedScene(sceneId, session);
+    return this.executeScene(scene, session);
+  }
+
+  async sceneRetry({ sceneId, executionId }, session) {
+    const pending = this.sceneReceipts.get(session);
+    if (!pending?.id || executionId !== pending.id || pending.sceneId !== sceneId ||
+        this.app.now() >= pending.until) {
+      throw new AppError('补做凭据已失效，请重新预览场景', { code: ErrorCode.BAD_PARAMS });
+    }
+    const scene = this.checkedScene(sceneId, session);
+    if (JSON.stringify(scene.actions) !== pending.signature) {
+      throw new AppError('场景已修改，请重新预览', { code: ErrorCode.BAD_PARAMS });
+    }
+    if (pending.indexes.some(i => !this.app.registry.devices.get(scene.actions[i].deviceId)?.online)) {
+      throw new AppError('仍有设备离线，恢复后可再试', { code: ErrorCode.OFFLINE });
+    }
+    return this.executeScene(scene, session, pending.indexes);
+  }
+
+  async sceneUndo({ sceneId, executionId }, session) {
+    const pending = this.sceneReceipts.get(session);
+    if (!pending?.undoId || pending.undoId !== executionId || sceneId !== pending.sceneId ||
+        this.app.now() >= pending.undoUntil) {
+      throw new AppError('撤销已过期或已处理，请核对设备状态', { code: ErrorCode.BAD_PARAMS });
+    }
+    const scene = this.checkedScene(sceneId, session);
+    if (pending.signature !== JSON.stringify(scene.actions)) {
+      throw new AppError('场景内容已变化，无法撤销', { code: ErrorCode.BAD_PARAMS });
+    }
+    this.sceneReceipts.delete(session);
+    return this.undo.apply(pending.groups, session, scene);
+  }
+
+  async executeScene(scene, session, retryIndexes) {
+    const sceneId = scene.id;
+    const signature = JSON.stringify(scene.actions);
+    // Reserve before awaiting I/O. Only the latest request can issue a retry.
+    const pending = { sceneId, signature };
+    this.sceneReceipts.set(session, pending);
+    const before = retryIndexes ? null : this.undo.capture(scene);
+    const record = await this.app.scenes.run(sceneId, { actor: session.name, retryIndexes });
+    const action = retryIndexes ? 'scene.retry' : 'scene.run';
+    this.app.recordAudit({ userId: session.userId, action, target: sceneId, result: record.ok ? 'success' : 'failure' });
+    const response = { sceneId, ok: record.ok, results: record.results, elapsedMs: record.elapsedMs };
+    // Retry only explicitly undelivered setpoints. Sequences and repeated writes
+    // may depend on ordering, so they require a new preview of the complete scene.
+    const safe = scene.actions.every(a => !a.delayMs &&
+      ['light', 'ac'].includes(this.app.registry.devices.get(a.deviceId)?.category)) &&
+      new Set(scene.actions.map(a => JSON.stringify([a.deviceId, a.capability]))).size === scene.actions.length;
+    if (before && safe && this.sceneReceipts.get(session) === pending) {
+      const groups = this.undo.plan(before, scene, record, session.role);
+      if (groups.length) {
+        Object.assign(pending, { undoId: record.id, groups, undoUntil: this.app.now() + 60_000 });
+        Object.assign(response, { undoId: record.id, undoSeconds: 60,
+          undoCount: groups.reduce((n, g) => n + g.actions.length, 0) });
+      }
+    }
+    if (!retryIndexes && !record.ok && safe && this.sceneReceipts.get(session) === pending) {
+      const indexes = record.results.flatMap((r, i) =>
+        !r.ok && r.reason === 'offline' && r.notDispatched === true ? [i] : []);
+      if (indexes.length) {
+        Object.assign(pending, { id: record.id, indexes, until: this.app.now() + 300_000 });
+        response.retryId = record.id;
+        response.retryIndexes = [...indexes];
+      }
+    }
+    return response;
   }
 
   async automationSave({ automation }, session) {
@@ -509,7 +609,8 @@ export class ApiService {
   async automationRun({ automationId }, session) {
     const automation = this.app.automations.get(automationId);
     if (!automation) throw new AppError('自动化不存在', { code: ErrorCode.NOT_FOUND });
-    if (!this.app.permissions.canRunAutomation(session.role, automationId)) {
+    if (!this.app.permissions.automationView(automation, session.role) ||
+        !this.app.permissions.canRunAutomation(session.role, automationId)) {
       throw new AppError('权限不足：管理员未开放该自动化', { code: ErrorCode.FORBIDDEN, reason: 'forbidden' });
     }
     if (session.role !== 'admin') {
@@ -520,11 +621,12 @@ export class ApiService {
     const record = await this.app.automations.fire(automation, { reason: '立即执行' });
     this.app.recordAudit({
       userId: session.userId,
-      action: 'automation.run',
+      action: record ? 'automation.run' : 'automation.skipped',
       target: automationId,
       result: record?.ok === false ? 'failure' : 'success',
     });
-    return { automationId, ok: record?.ok !== false, results: record?.results ?? [] };
+    return { automationId, ok: record?.ok !== false, results: record?.results ?? [],
+      ...(!record && { skipped: this.app.automations.blocker(automation) }) };
   }
 
   async accessOpen({ deviceId, confirm }, session, source) {
@@ -602,22 +704,31 @@ export class ApiService {
   }
 
   async memberUpdate({ userId, role, displayName, enabled }, session) {
+    const previousRole = this.app.users.getById(userId)?.role;
     const member = this.app.members.update({ userId, role, displayName, enabled }, session);
+    if (!member.enabled || member.role !== previousRole) this.app.sleepTimers.cancelUser(userId);
+    if (!member.enabled || member.role !== 'guest') this.app.passes.clear(userId);
     return { member };
   }
 
   async memberDelete({ userId }, session) {
-    return this.app.members.remove({ userId }, session);
+    const result = this.app.members.remove({ userId }, session);
+    this.app.sleepTimers.cancelUser(userId);
+    this.app.passes.clear(userId);
+    return result;
   }
 
   async memberResetPassword({ userId, password }, session) {
-    return this.app.members.resetPassword({ userId, password }, session);
+    const result = this.app.members.resetPassword({ userId, password }, session);
+    this.app.sleepTimers.cancelUser(userId);
+    this.app.passes.clear(userId);
+    return result;
   }
 
   /** 自检（FR-8.1） */
-  async selfCheck() {
+  async selfCheck(_params, session) {
     const checks = [];
-    const devices = this.app.registry.listDevices();
+    const devices = this.app.registry.listDevices().filter(d => this.app.permissions.canReadDevice(session.role, d.id));
     checks.push({
       name: '设备总数',
       ok: devices.length > 0,
@@ -642,7 +753,8 @@ export class ApiService {
     });
     checks.push({
       name: '离线设备',
-      ok: devices.every((d) => d.online || d.category === 'sensor'),
+      ok: devices.every((d) => d.online),
+      suggestion: devices.some(d => !d.online) ? '检查设备电源和连接，恢复后重新自检' : undefined,
       detail: devices.filter((d) => !d.online).map((d) => d.name).join(', ') || '无',
     });
     checks.push({

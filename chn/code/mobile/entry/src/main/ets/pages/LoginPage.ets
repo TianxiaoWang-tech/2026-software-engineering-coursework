@@ -91,7 +91,7 @@ struct LoginPage {
         AppStorage.setOrCreate<string>('gatewayPort', port);
         this.password = '';
         this.status = gateway.isAdmin ? '登录成功（管理员）'
-          : (gateway.role === 'guest' ? '登录成功（访客，只读）' : '登录成功（普通用户）');
+          : (gateway.role === 'guest' ? '登录成功（访客）' : '登录成功（普通用户）');
         router.replaceUrl({ url: gateway.isAdmin ? 'pages/AdminHomePage' : 'pages/MemberHomePage' });
       } else {
         this.status = '登录失败';
@@ -197,7 +197,7 @@ struct LoginPage {
             if (this.showDemoAccounts) {
               this.accountRow('管理员', 'admin', 'admin12345', '全部权限：设备/网关/成员/自动化', '#4C7DF0')
               this.accountRow('普通用户', 'member', 'member12345', '可控制管理员授权的设备与自动化', '#1D9A6C')
-              this.accountRow('访客只读', 'guest', 'guest12345', '只能查看，不能控制设备', '#8A94A6')
+              this.accountRow('访客', 'guest', 'guest12345', '默认只读，可获限时开关权限', '#8A94A6')
             }
           }
           .width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(18)

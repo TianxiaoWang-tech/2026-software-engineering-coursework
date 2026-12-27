@@ -4,6 +4,8 @@
  * 拖拽节流：滑动过程只更新本地值，松手才下发终值（FR-2.2）。
  */
 
+import { LampGroup } from './LampGroup';
+import { SleepTimer } from './SleepTimer';
 import { gateway } from '../net/GatewayClient';
 import { CapabilityDescriptor, DeviceRecord, DeviceListResult, StateMap } from '../model/Types';
 import { promptAction } from '@kit.ArkUI';
@@ -17,6 +19,8 @@ interface MotionSettings {
 @Entry
 @Component
 struct LightingPage {
+  @State groupMode: boolean = false;
+  @State groupBusy: boolean = false;
   @State lights: DeviceRecord[] = [];
   @State states: Record<string, StateMap> = {};
   @State dragging: Record<string, number> = {};
@@ -28,7 +32,8 @@ struct LightingPage {
 
   aboutToAppear(): void {
     this.unsubscribe = gateway.subscribe((event: string) => {
-      if (event === 'state.changed' || event === 'device.availability' || event === 'gateway.reconnected') {
+      if (event === 'state.batch' || event === 'state.snapshot' || event === 'state.changed' ||
+        event === 'device.availability' || event === 'gateway.reconnected') {
         this.refresh();
       }
       if (event === 'gateway.reconnected') this.loadMotionSettings();
@@ -148,6 +153,16 @@ struct LightingPage {
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
+        if (gateway.role !== 'guest' && (this.lights.length > 0 || this.groupMode)) {
+          Button(this.groupMode ? '返回单灯' : '批量控制')
+            .fontSize(13).height(34).backgroundColor('#E6EEFF').fontColor(ACCENT)
+            .enabled(!this.groupBusy && !this.pendingSwitch)
+            .onClick(() => {
+              this.groupMode = !this.groupMode;
+              this.dragging = {};
+              this.refresh();
+            })
+        }
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 16, bottom: 10 })
@@ -158,6 +173,21 @@ struct LightingPage {
           .padding({ top: 8, bottom: 8 }).backgroundColor('#FEE4E2')
       }
 
+      if (this.groupMode && gateway.role !== 'guest') {
+        Column() {
+          LampGroup({ lights: this.lights, states: this.states, busy: $groupBusy })
+        }.layoutWeight(1).width('100%')
+      } else {
+        this.singleLights()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#F4F6FB')
+  }
+
+  @Builder
+  singleLights() {
       Scroll() {
         Column({ space: 12 }) {
           if (this.motionSettings && this.connected) {
@@ -223,6 +253,9 @@ struct LightingPage {
                 }
               }.width('100%')
 
+              if (gateway.role !== 'guest' && d.online && this.allowed(d, 'switch') && this.states[d.id]?.switch === true) {
+                SleepTimer({ deviceId: d.id, timerId: d.sleepTimerId ?? '', remainingMs: d.sleepRemainingMs ?? 0 })
+              }
               if (this.allowed(d, 'brightness')) {
                 Row({ space: 8 }) {
                   Text('亮度').fontSize(12).fontColor('#7B8494').width(32)
@@ -301,7 +334,7 @@ struct LightingPage {
             .padding(16)
             .backgroundColor(Color.White)
             .borderRadius(16)
-          }, (d: DeviceRecord) => `${d.id}:${d.online ? 1 : 0}:${this.states[d.id]?.switch === true ? 1 : 0}:${this.states[d.id]?.brightness ?? ''}:${this.states[d.id]?.effect ?? ''}`)
+          }, (d: DeviceRecord) => `${d.id}:${d.sleepTimerId ?? ''}:${d.sleepDueAt ?? 0}:${this.allowed(d, 'switch')}:${this.allowed(d, 'brightness')}:${d.online ? 1 : 0}:${this.states[d.id]?.switch === true ? 1 : 0}:${this.states[d.id]?.brightness ?? ''}:${this.states[d.id]?.effect ?? ''}`)
         }
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 24 })
@@ -309,9 +342,5 @@ struct LightingPage {
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor('#F4F6FB')
   }
 }

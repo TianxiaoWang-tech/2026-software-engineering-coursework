@@ -128,6 +128,7 @@ export interface SceneAcl {
 }
 
 export interface Scene {
+  custom?: boolean;
   id: string;
   name: string;
   areaId?: AreaId;
@@ -138,7 +139,7 @@ export interface Scene {
   allowedToRun?: boolean;
 }
 
-export type TriggerKind = 'time' | 'state';
+export type TriggerKind = 'time' | 'state' | 'manual';
 export interface TimeTrigger {
   kind: 'time';
   /** 本地时间 'HH:mm' */
@@ -154,7 +155,7 @@ export interface StateTrigger {
   on: 'change' | 'above' | 'below' | 'equals';
   value?: CapabilityValue;
 }
-export type Trigger = TimeTrigger | StateTrigger;
+export type Trigger = TimeTrigger | StateTrigger | { kind: 'manual' };
 
 export interface Condition {
   entity: EntityId;

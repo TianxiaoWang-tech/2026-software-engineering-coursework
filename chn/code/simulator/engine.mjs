@@ -15,11 +15,12 @@ const LOCK_MAX_SECONDS = 60;
 
 export class SimulatorEngine extends EventEmitter {
   /**
-   * @param {{ devices?: any[], gateway?: boolean, name?: string, now?: () => number }} opts
+   * @param {{ devices?: any[], gateway?: boolean, name?: string, now?: () => number, random?: () => number }} opts
    */
-  constructor({ devices, gateway = true, name = '模拟家庭网关', now = () => Date.now() } = {}) {
+  constructor({ devices, gateway = true, name = '模拟家庭网关', now = () => Date.now(), random = Math.random } = {}) {
     super();
     this.now = now;
+    this.random = random;
     this.gateway = gateway;
     this.name = name;
     this.devices = new Map();
@@ -40,6 +41,7 @@ export class SimulatorEngine extends EventEmitter {
       def,
       state,
       online: true,
+      lastReportAt: this.now(),
       timers: [],
     };
     this.devices.set(def.id, entry);
@@ -124,6 +126,7 @@ export class SimulatorEngine extends EventEmitter {
   set(deviceId, capability, value, { source = 'api' } = {}) {
     const entry = this.devices.get(deviceId);
     if (!entry) throw new Error(`设备不存在: ${deviceId}`);
+    if (!entry.online) throw new Error(`设备离线: ${deviceId}`);
     const descriptor = entry.def.capabilities.find((c) => c.kind === capability);
     if (!descriptor) throw new Error(`设备 ${deviceId} 不支持能力 ${capability}`);
     if (!descriptor.writable) throw new Error(`能力 ${capability} 是只读的`);
@@ -176,11 +179,13 @@ export class SimulatorEngine extends EventEmitter {
         const seconds = clamp(Number(state.auto_lock_seconds ?? 0), LOCK_MIN_SECONDS, LOCK_MAX_SECONDS);
         if (seconds > 0) {
           const timer = setTimeout(() => {
-            if (!this.devices.has(def.id)) return;
+            if (this.devices.get(def.id) !== entry) return;
             const current = this.devices.get(def.id);
             current.state.lock = false;
             current.state.lock_state = 'locked';
             current.state.door_state = 'closed';
+            // 门锁本地计时不依赖网络，恢复连接后再上报实际锁态。
+            if (!current.online) return;
             this.emit('state', {
               deviceId: def.id,
               state: this.publicState(current),
@@ -254,10 +259,10 @@ export class SimulatorEngine extends EventEmitter {
     if (!env) return;
     if (entry.def.category === 'sensor') {
       entry.state.temperature = round1(env.temperature + Number(entry.state.temp_offset ?? 0));
-      entry.state.humidity = env.humidity;
+      entry.state.humidity = Math.round(env.humidity);
     }
     if (entry.def.category === 'ac') {
-      entry.state.current_temp = env.temperature;
+      entry.state.current_temp = round1(env.temperature);
     }
   }
 
@@ -265,42 +270,42 @@ export class SimulatorEngine extends EventEmitter {
     const now = this.now();
 
     for (const [area, env] of this.environments) {
-      const entries = [...this.devices.values()].filter((e) => (e.def.area ?? 'default') === area);
-      const sensor = entries.find((e) => e.def.category === 'sensor');
-      const reportMs = (sensor ? clamp(Number(sensor.state.report_interval ?? 5), 5, 300) : 5) * 1000;
-      if (now - (this.lastEnvironmentAt.get(area) ?? 0) < reportMs) continue;
+      if (now - (this.lastEnvironmentAt.get(area) ?? 0) < CLIMATE_TICK_MS) continue;
       this.lastEnvironmentAt.set(area, now);
+      const entries = [...this.devices.values()].filter((e) =>
+        e.online && (e.def.area ?? 'default') === area && ['sensor', 'ac'].includes(e.def.category));
+      if (!entries.length) continue;
 
       const ac = entries.find((e) => e.def.category === 'ac' && e.state.switch === true);
-      const noise = (Math.random() - 0.5) * 0.08;
+      const noise = (this.random() - 0.5) * 0.08;
       if (ac) {
         const target = clamp(Number(ac.state.target_temp ?? 26), 16, 30);
         env.temperature += (target - env.temperature) * 0.08 + noise;
       } else {
         env.temperature += noise;
       }
-      env.temperature = round1(clamp(env.temperature, 10, 40));
-      env.humidity = Math.round(clamp(env.humidity + (Math.random() - 0.5) * 0.8, 20, 90));
+      // 保留小幅漂移，直到输出读数时再按传感器精度取整。
+      env.temperature = clamp(env.temperature, 10, 40);
+      env.humidity = clamp(env.humidity + (this.random() - 0.5) * 0.8, 20, 90);
       env.updatedAt = now;
 
       for (const entry of entries) {
         if (entry.def.category === 'sensor') {
-          const nextTemp = round1(env.temperature + Number(entry.state.temp_offset ?? 0));
-          const nextHum = env.humidity;
-          if (entry.state.temperature !== nextTemp || entry.state.humidity !== nextHum) {
-            entry.state.temperature = nextTemp;
-            entry.state.humidity = nextHum;
-            this.emit('state', {
-              deviceId: entry.def.id,
-              state: this.publicState(entry),
-              capability: 'temperature',
-              source: 'sensor_tick',
-              at: now,
-            });
-          }
+          const reportMs = clamp(Number(entry.state.report_interval ?? 5), 5, 300) * 1000;
+          if (now - entry.lastReportAt < reportMs) continue;
+          entry.lastReportAt = now;
+          this.syncEnvironmentalState(entry);
+          // 读数不变也属于有效的新采样，注册表仍会按值去重状态变更。
+          this.emit('state', {
+            deviceId: entry.def.id,
+            state: this.publicState(entry),
+            capability: 'temperature',
+            source: 'sensor_tick',
+            at: now,
+          });
         }
-        if (entry.def.category === 'ac' && entry.state.current_temp !== env.temperature) {
-          entry.state.current_temp = env.temperature;
+        if (entry.def.category === 'ac' && entry.state.current_temp !== round1(env.temperature)) {
+          this.syncEnvironmentalState(entry);
           this.emit('state', {
             deviceId: entry.def.id,
             state: this.publicState(entry),
@@ -317,8 +322,14 @@ export class SimulatorEngine extends EventEmitter {
   setOnline(deviceId, online) {
     const entry = this.devices.get(deviceId);
     if (!entry) throw new Error(`设备不存在: ${deviceId}`);
+    const reconnected = !entry.online && Boolean(online);
     entry.online = Boolean(online);
     this.emit('availability', { deviceId, online: entry.online, at: this.now() });
+    if (reconnected) {
+      this.syncEnvironmentalState(entry);
+      entry.lastReportAt = this.now();
+      this.emit('state', { deviceId, state: this.publicState(entry), source: 'reconnect', at: entry.lastReportAt });
+    }
     return { deviceId, online: entry.online };
   }
 }

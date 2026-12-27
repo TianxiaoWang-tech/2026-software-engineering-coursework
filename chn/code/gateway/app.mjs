@@ -18,6 +18,8 @@ import { GreeAdapter } from './adapters/ac-gree/adapter.mjs';
 import { MideaAdapter } from './adapters/ac-midea/adapter.mjs';
 import { HaierAdapter } from './adapters/ac-haier/adapter.mjs';
 import { AcAdapterRegistry } from './adapters/registry.mjs';
+import { GuestPasses, HomeMonitor } from './services/home.mjs';
+import { SleepTimers } from './services/sleep-timers.mjs';
 import { LightingService } from './domains/lighting/lighting.mjs';
 import { ClimateService } from './domains/climate/climate.mjs';
 import { AccessService } from './domains/access/access.mjs';
@@ -142,6 +144,9 @@ export class GatewayApp {
     this.shuttingDown = false;
 
     // 这些事件都会改变需要落盘的状态；合并写入，避免频繁 IO。
+    this.passes = new GuestPasses(this);
+    this.sleepTimers = new SleepTimers(this);
+    this.monitor = new HomeMonitor(this);
     this.bus.on('acl_changed', () => this.schedulePersist());
     this.bus.on('device_updated', () => this.schedulePersist());
     this.bus.on('device_removed', () => this.schedulePersist());
@@ -149,6 +154,16 @@ export class GatewayApp {
     this.bus.on('gateway_removed', () => this.schedulePersist());
     this.bus.on('gateway_updated', () => this.schedulePersist());
     this.bus.on('access_logged', ({ data }) => this.appendAudit('access', data));
+    for (const kind of ['on', 'off']) this.bus.on('lighting_auto_' + kind, ({ data }) => {
+      for (const target of data.lights) this.recordAudit({
+        userId: 'motion', action: 'motion.' + kind, target, value: kind === 'on',
+      });
+    });
+    this.bus.on('automation_fired', ({ data }) => {
+      if (data.reason === '立即执行') return;
+      this.recordAudit({ userId: 'automation:' + data.automationId, target: data.automationId,
+        action: 'automation.fired', result: data.ok ? 'success' : 'failure' });
+    });
     this.bus.on('offline_automation_result', ({ data }) => this.recordAudit({
       userId: `automation:${data.automationId}`,
       action: 'automation.retry',
@@ -251,6 +266,8 @@ export class GatewayApp {
 
     this.initSecurity();
     const saved = this.persistence?.load(this.keystore) ?? null;
+    // Restore aggregates before driver discovery delivers the first live samples.
+    this.monitor.restore(saved?.homeHistory);
     if (typeof saved?.lightingMotionEnabled === 'boolean') {
       this.lighting.config.motionEnabled = saved.lightingMotionEnabled;
     }
@@ -405,6 +422,7 @@ export class GatewayApp {
       await this.stop();
       throw new Error('网关状态写入失败');
     }
+    this.monitor.startCheckpoints();
     this.logger.info(`gateway started: ${this.registry.listDevices().length} devices`);
     return this;
   }
@@ -427,7 +445,10 @@ export class GatewayApp {
   }
 
   async stop() {
+    this.sleepTimers.stop();
+    this.passes.clear();
     this.started = false;
+    this.monitor.stopCheckpoints();
     // 先落盘再断开网关，避免把“运行中的设备列表”写成空配置；
     // 关闭时删除网关产生的事件不应再覆盖最后一次落盘。
     this.persistNow();
@@ -460,6 +481,7 @@ export class GatewayApp {
     return {
       version: 1,
       savedAt: this.now(),
+      homeHistory: this.monitor.toJSON(),
       users: this.users.toJSON(),
       acl: this.permissions.toJSON(),
       gateways: this.gateways.toJSON(),
@@ -483,7 +505,9 @@ export class GatewayApp {
   }
 
   persistNow() {
-    return this.persistence?.flush(() => this.persistData()) ?? true;
+    const saved = this.persistence?.flush(() => this.persistData()) ?? true;
+    if (saved) this.monitor.dirty = false;
+    return saved;
   }
 
   markDeviceRemoved(deviceId) {
@@ -497,9 +521,11 @@ export class GatewayApp {
   }
 
   /** 审计留痕（FR-7.6）：只追加 */
-  recordAudit({ userId, action, target = null, result = 'success', code }) {
+  recordAudit({ userId, action, target = null, result = 'success', code, value }) {
     const entry = { id: randomId('aud_'), userId, action, target, result, at: this.now() };
     if (code) entry.code = code;
+    if (typeof value === 'boolean' || Number.isFinite(value) ||
+        (typeof value === 'string' && value.length <= 40)) entry.value = value;
     this.audit.push(entry);
     this.appendAudit('audit', entry);
     this.bus.emit('audit', entry);

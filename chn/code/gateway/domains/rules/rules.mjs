@@ -50,23 +50,25 @@ export class SceneService {
   }
 
   /** 一键执行：动作带 delayMs 时按序等待 */
-  async run(sceneId, { actor = 'user' } = {}) {
+  async run(sceneId, { actor = 'user', retryIndexes } = {}) {
     const scene = this.scenes.get(sceneId);
     if (!scene) throw new Error(`scene not found: ${sceneId}`);
 
     const startedAt = this.now();
-    const results = await this.control.controlMany(scene.actions, actor);
+    const actions = retryIndexes ? retryIndexes.map(i => scene.actions[i]) : scene.actions;
+    const results = await this.control.controlMany(actions, actor);
     const ok = results.every((r) => r.ok);
     const record = {
       id: randomId('exec_'),
       sceneId,
-      sceneName: scene.name,
+      sceneName: retryIndexes ? scene.name + '（补做）' : scene.name,
       ok,
       at: startedAt,
       elapsedMs: this.now() - startedAt,
       results,
     };
     this.executions.push(record);
+    if (this.executions.length > 100) this.executions.shift();
     this.bus.emit('scene_executed', record);
     return record;
   }
@@ -201,14 +203,27 @@ export class AutomationEngine {
     return true;
   }
 
+  blocker(automation, now = this.now()) {
+    if (automation.cooldownMs && automation.lastFiredAt != null) {
+      const remaining = automation.cooldownMs - (now - automation.lastFiredAt);
+      if (remaining > 0) return `冷却中，约 ${Math.ceil(remaining / 1000)} 秒后可重试`;
+    }
+    const at = new Date(now);
+    for (const [i, cond] of (automation.conditions ?? []).entries()) {
+      const entity = this.registry.entities.get(cond.entity);
+      if (!entity || !this.registry.devices.get(entity.deviceId)?.online || this.registry.isStale(entity)) {
+        return `第 ${i + 1} 个条件没有有效读数，请检查设备连接`;
+      }
+      if (!this.conditionsMet({ conditions: [cond] }, at)) return `第 ${i + 1} 个附加条件未满足`;
+    }
+    return null;
+  }
+
   async fire(automation, { reason = '', scheduled = false } = {}) {
     const now = this.now();
-    if (automation.cooldownMs && automation.lastFiredAt && now - automation.lastFiredAt < automation.cooldownMs) {
-      this.logger?.debug(`automation ${automation.id} in cooldown, skip`);
-      return null;
-    }
-    if (!this.conditionsMet(automation)) {
-      this.bus.emit('automation_skipped', { automationId: automation.id, reason: 'conditions not met' });
+    const blocked = this.blocker(automation, now);
+    if (blocked) {
+      this.bus.emit('automation_skipped', { automationId: automation.id, reason: blocked });
       return null;
     }
 
