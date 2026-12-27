@@ -12,6 +12,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GatewayApp } from '../gateway/app.mjs';
 import { ApiService } from '../gateway/services/api.mjs';
@@ -39,12 +42,15 @@ const READY = pythonHas('greeclimate') && pythonHas('gree_emulator');
 const SIMULATOR_SCRIPT = fileURLToPath(new URL('../simulator/vendor-gree.mjs', import.meta.url));
 const CODE_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-function startEmulator() {
-  // Spawn the project's own vendor-gree simulator gateway (wraps gree_emulator
-  // with simulator/vendor-gree.config.json).
+// 留出 127.0.0.1:7000 给现场演示，测试只控制独立的模拟设备。
+const TEST_HOST = '127.0.0.2';
+
+function startEmulator(config) {
+  // Windows 强制停止 Node 包装进程不会自动结束 Python 子进程。
+  const windows = process.platform === 'win32';
   const child = spawn(
-    process.execPath,
-    [SIMULATOR_SCRIPT],
+    windows ? PYTHON : process.execPath,
+    windows ? ['-u', '-m', 'gree_emulator', '--config', config] : [SIMULATOR_SCRIPT, '--config', config],
     { cwd: CODE_ROOT, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
   );
   let stdout = '';
@@ -82,12 +88,17 @@ async function stopProcess(child) {
   }
 }
 
-test('gree-emulator: 发现并控制模拟格力空调（真实协议库）', { skip: !READY }, async () => {
-  const emulator = startEmulator();
+test('gree-emulator: 发现并控制模拟格力空调（真实协议库）', { skip: !READY }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'gree-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const config = join(dir, 'emulator.json');
+  const defaults = JSON.parse(await readFile(join(CODE_ROOT, 'simulator/vendor-gree.config.json'), 'utf8'));
+  await writeFile(config, JSON.stringify({ ...defaults, listen: TEST_HOST }));
+  const emulator = startEmulator(config);
   let app = null;
   try {
     const banner = await emulator.ready;
-    assert.match(banner, /Listening on 127\.0\.0\.1:7000/);
+    assert.ok(banner.includes(`Listening on ${TEST_HOST}:7000`));
     assert.match(banner, /gree-living/);
     assert.match(banner, /gree-bedroom/);
 
@@ -104,7 +115,7 @@ test('gree-emulator: 发现并控制模拟格力空调（真实协议库）', { 
         type: 'gree',
         name: '格力协议模拟网关',
         config: {
-          host: '127.0.0.1',
+          host: TEST_HOST,
           discoveryTimeoutSec: 1.5,
           pollIntervalSec: 5,
           bindTimeoutSec: 1,
