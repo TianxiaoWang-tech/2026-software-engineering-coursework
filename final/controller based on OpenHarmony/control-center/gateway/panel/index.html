@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>本地控制面板</title>
+  <link rel="stylesheet" href="/panel.css">
+  <script type="module" src="/panel.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>本地控制面板</h1>
+    <div class="session" hidden><span id="role"></span><button id="logout" class="secondary">退出登录</button></div>
+  </header>
+  <main>
+    <form id="login" class="login">
+      <h2>登录网关</h2>
+      <label>用户名 <input name="name" required autocomplete="username"></label>
+      <label>口令 <input name="password" required type="password" autocomplete="current-password"></label>
+      <button>登录</button>
+    </form>
+    <p id="status" role="status"></p>
+    <div id="workspace" hidden>
+      <div class="summary">
+        <h2>设备</h2>
+        <div class="summary-status"><span id="count"></span><span id="connection" role="status" data-state="loading">正在连接网关</span></div>
+      </div>
+      <p id="stale" hidden>正在尝试恢复连接。当前显示上次读取的状态。</p>
+      <div class="filters">
+        <div id="categories" aria-label="设备类别" role="group">
+          <button type="button" data-filter="" aria-pressed="true">全部设备</button>
+          <button type="button" data-filter="light" aria-pressed="false">照明</button>
+          <button type="button" data-filter="sensor" aria-pressed="false">传感器</button>
+          <button type="button" data-filter="ac" aria-pressed="false">空调</button>
+          <button type="button" data-filter="lock" aria-pressed="false">门禁</button>
+        </div>
+        <label>房间 <select id="area"><option value="">全部房间</option></select></label>
+      </div>
+      <div id="devices" class="device-grid"></div>
+      <p id="empty" hidden></p>
+      <section id="routines" hidden>
+        <h2>场景与自动化</h2>
+        <div id="routine-list"></div>
+      </section>
+      <details id="maintenance" hidden>
+        <summary>网关维护</summary>
+        <p id="motion-status" role="status"></p>
+        <button type="button" id="motion-toggle" class="secondary" disabled>切换人体感应联动</button>
+        <p id="upgrade-status" role="status"></p>
+        <button type="button" id="upgrade-stage" class="secondary" disabled>下载并验证升级</button>
+        <button type="button" id="upgrade-apply" disabled>应用升级并重启</button>
+      </details>
+      <details id="audit" hidden>
+        <summary>审计与开锁记录</summary>
+        <form id="audit-query">
+          <label>日志类型
+            <select name="kind"><option value="audit">审计记录</option><option value="access">开锁记录</option></select>
+          </label>
+          <label>开始时间 <input type="datetime-local" name="from"></label>
+          <label>结束时间 <input type="datetime-local" name="to"></label>
+          <label>设备标识 <input type="text" name="deviceId" maxlength="256"></label>
+          <label>结果
+            <select name="result"><option value="">全部</option><option value="success">成功</option><option value="failure">失败</option></select>
+          </label>
+          <button type="submit">查询记录</button>
+          <button type="button" id="audit-export" class="secondary">导出日志</button>
+        </form>
+        <p id="audit-status" role="status"></p>
+        <ul id="audit-results"></ul>
+        <button type="button" id="audit-next" class="secondary" hidden>加载更早记录</button>
+      </details>
+    </div>
+  </main>
+  <dialog id="unlock" aria-labelledby="unlock-title">
+    <form method="dialog">
+      <h2 id="unlock-title">门禁二次确认</h2>
+      <label>开锁 PIN <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" autocomplete="off" required></label>
+      <div class="dialog-actions">
+        <button value="cancel" formnovalidate class="secondary">取消</button>
+        <button value="unlock">确认开锁</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,33 @@
+{
+  "listen": "127.0.0.1",
+  "port": 7000,
+  "seed": "homecontrol-gree-demo",
+  "devices": [
+    {
+      "id": "gree-living",
+      "profile": "sim-wb05df13-v2.01-10001",
+      "mid": "10001",
+      "name": "客厅格力空调",
+      "state": {
+        "Pow": 0,
+        "Mod": 0,
+        "SetTem": 24,
+        "WdSpd": 0,
+        "SwUpDn": 0
+      }
+    },
+    {
+      "id": "gree-bedroom",
+      "profile": "sim-wb05df13-v2.01-10001",
+      "mid": "10001",
+      "name": "主卧格力空调",
+      "state": {
+        "Pow": 0,
+        "Mod": 0,
+        "SetTem": 25,
+        "WdSpd": 0,
+        "SwUpDn": 0
+      }
+    }
+  ]
+}

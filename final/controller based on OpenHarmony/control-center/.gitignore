@@ -1,0 +1,10 @@
+.runtime/
+node_modules/
+.env
+.env.*
+*.key
+*.pem
+*.log
+__pycache__/
+*.py[cod]
+.venv/

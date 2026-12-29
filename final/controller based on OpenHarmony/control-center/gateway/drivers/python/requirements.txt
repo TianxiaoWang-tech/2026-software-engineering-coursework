@@ -1,0 +1,7 @@
+# Optional protocol libraries imported directly by gateway/drivers/python/adapters.
+# The host itself uses only the Python standard library; the built-in `mock`
+# adapter works without installing anything.
+#
+# Install on Windows:
+#   python -m pip install -r gateway/drivers/python/requirements.txt
+greeclimate==4.3.6
